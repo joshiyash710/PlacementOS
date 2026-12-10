@@ -1,0 +1,31 @@
+# CLAUDE.md — PlacementOS entry point
+
+Concise orientation for Claude Code and all agents. **Read this first, then load only what your task needs.** Do not load every doc into context.
+
+## What this is
+PlacementOS — an AI Career Intelligence & Placement OS whose one job is to help a student **prove what they can really do**. Core loop: Profile → Job scan → One next step → Student works → AI interview → Verified skill → **Proof Card** → verdict improves. The Proof Card (evidence a recruiter can independently check) is the differentiator and is never cut.
+
+## Sources of truth (precedence order)
+1. **`docs/CONSTITUTION.md`** — highest engineering authority. Obey it.
+2. **`PlacementOS Build Guide v3.pdf`** — product scope, rules, release order, data model, endpoints, free-tier limits. The authoritative product plan.
+3. **`docs/IMPLEMENTATION_STRATEGY.md`** — the synthesized build strategy (interim architecture reference).
+4. `PlacementOS_Complete_Project_Description_v2.pdf` — long-term vision only (v3 supersedes its feature scope).
+5. `docs/DECISIONS/ADR-*.md` — ratified technical decisions.
+
+## The Five Rules (never violate)
+1. Never invent → say "Unknown". 2. Always show the source. 3. Rules decide, AI explains (no AI in `api/rules/`). 4. No hiring odds. 5. The student controls all sharing/recording (granular consent).
+
+## Fixed stack
+Next.js + TS + Tailwind (static export) · FastAPI (one project) · Supabase (Postgres + RLS + storage) · LangChain 1.2.4 (LangGraph only for the interview) · browser TalkingHead/HeadTTS/MediaPipe · Gemini Flash/Flash-Lite + Groq. Changing any of this needs an ADR + owner approval.
+
+## How we work
+- **Spec-driven.** Significant changes follow the full lifecycle in `specs/README.md`; small changes use the fast lane (Constitution §21). No full-lane implementation starts before its `spec.md` + `tasks.md` are manager-approved in `review.md`.
+- **Agents** are defined in `.claude/agents/`. Each has a bounded scope; respect ownership and don't edit outside your lane.
+- **Evidence over claims.** Run the tests; never report "it works" without executed test output.
+- **Human approval** required for deploys, destructive ops, stack changes, spend, real student data, and any unresolved critical/high security finding (Constitution §25).
+
+## Repo map (target)
+`web/` Next.js · `api/{routes,rules,ai,services,tests}` · `db/migrations/` · `evals/` · `specs/` · `docs/` · `.claude/agents/`. (Code not yet scaffolded — greenfield.)
+
+## Current state (Dec 2026)
+Greenfield. No app code, no dedicated git repo yet (see ADR-0003). Engineering foundation under owner review. Next build step once approved: the week-one AI-interview spike in `spike/`.
