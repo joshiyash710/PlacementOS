@@ -20,7 +20,8 @@ Next.js + TS + Tailwind (static export) · FastAPI (one project) · Supabase (Po
 
 ## How we work
 - **Spec-driven.** Significant changes follow the full lifecycle in `specs/README.md`; small changes use the fast lane (Constitution §21). No full-lane implementation starts before its `spec.md` + `tasks.md` are manager-approved in `review.md`.
-- **Agents** are defined in `.claude/agents/`. Each has a bounded scope; respect ownership and don't edit outside your lane.
+- **Agents** are defined in `.claude/agents/` (18 specialists). Each has a bounded scope; respect ownership and don't edit outside your lane.
+- **Orchestration visuals are mandatory** (owner request). Every session, for every task, render the agent cards defined in `docs/AGENT_ORCHESTRATION.md` — a Dispatch card on each agent activation/switch, a Handoff flow when one agent feeds another, a Return card when it reports back, and a Session board at task start / phase change. Cards must reflect real dispatches only (never depict work that didn't happen).
 - **Evidence over claims.** Run the tests; never report "it works" without executed test output.
 - **Human approval** required for deploys, destructive ops, stack changes, spend, real student data, and any unresolved critical/high security finding (Constitution §25).
 
