@@ -4,6 +4,9 @@
 *.key
 *.pem
 **/secrets/**
+# ...but DO track the documented, secret-free templates
+!.env.example
+!**/.env.example
 
 # Node / Next.js
 node_modules/
