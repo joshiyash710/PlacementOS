@@ -89,7 +89,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from api.ai.interview_graph import InterviewState, compile_interview_graph
+from api.ai.interview_graph import (
+    InterviewState,
+    LiveTurn,
+    compile_interview_graph,
+    resume_live_turn,
+    start_live_session,
+)
+from api.ai.schemas.plan import Plan
 from api.ai.tasks import JUDGE_PROMPT_VERSION
 from api.rules.interview_cap import INTERVIEW_DAILY_CAP, is_capped, remaining
 from api.services.db import rls_session
@@ -741,6 +748,60 @@ def resume_session(session_id: str, user_id: str) -> dict[str, Any]:
     }
 
 
+def persist_student_turn(
+    session_id: str,
+    user_id: str,
+    *,
+    turn_index: int,
+    text: str,
+    topic: str | None = None,
+    skill: str | None = None,
+    level: int | None = None,
+    help_given: bool = False,
+) -> str:
+    """INSERT a student interview_turn row and return its real UUID.
+
+    This is the public, route-safe entry point for the R1 HTTP wave (T-API-5).
+    It wraps ``_persist_turn`` with the ``role='student'`` default and exposes a
+    clean contract so the route never reaches into the private ``_persist_turn``
+    helper.
+
+    P1-SAFE INVARIANT: the returned UUID is a real ``interview_turn.id`` value
+    generated here and stored in Postgres.  The route layer MUST pass this UUID
+    to any subsequent judge call — never a synthesised ``"turn-{idx}"`` string.
+    See the P1 turn-persistence bug in ``review.md``.
+
+    Parameters
+    ----------
+    session_id:
+        UUID of the interview_session the turn belongs to.
+    user_id:
+        Authenticated user's UUID (used for RLS).
+    turn_index:
+        Sequential turn index within the session.
+    text:
+        Transcript text for the student turn.
+    topic / skill / level / help_given:
+        Optional metadata from the interview plan.
+
+    Returns
+    -------
+    str
+        The real UUID of the persisted ``interview_turn`` row.
+    """
+    return _persist_turn(
+        session_id,
+        user_id,
+        turn_index,
+        "student",
+        text,
+        topic=topic,
+        skill=skill,
+        level=level,
+        help_given=help_given,
+    )
+
+
 def end_session(session_id: str, user_id: str) -> None:
     """Mark the session ended and trigger finalize_report.
 
@@ -772,3 +833,319 @@ def end_session(session_id: str, user_id: str) -> None:
         session_id,
         user_id,
     )
+
+
+# ---------------------------------------------------------------------------
+# Live-drive glue (T-API-3 / spec §11.3)
+# ---------------------------------------------------------------------------
+# These helpers load the persisted plan + dossier from the DB, then delegate
+# to start_live_session / resume_live_turn from interview_graph.  They are
+# the ONLY entry points that wire the P1 fix end-to-end:
+#   persist_student_turn → real UUID → persist_answer_score(turn_id=real_uuid)
+#
+# Hard invariants:
+# - This module MUST NOT import LangGraph directly (Constitution §3.2).
+#   Only the two graph-public functions are imported above.
+# - A synthesised "turn-{idx}" string is NEVER passed to persist_answer_score.
+# - A silent turn (score is None) persists the interview_turn row but NOT
+#   an answer_score row (Rule 1: never fabricate a score).
+
+
+def _load_plan_and_dossier(session_id: str, user_id: str) -> tuple[Plan, str]:
+    """Load the latest grounded plan and reconstruct a brief dossier string.
+
+    Fetches ``interview_plan.plan_json`` (the validated Plan object) and the
+    scan text from ``interview_scan`` rows.  Raises ``SessionNotFound`` if the
+    session or its plan cannot be located (the caller maps this to 404/403).
+
+    Returns
+    -------
+    tuple[Plan, str]
+        ``(plan, dossier)`` — the ``Plan`` object and a brief dossier string
+        suitable for passing to ``start_live_session``.
+
+    Raises
+    ------
+    SessionNotFound
+        When no plan row exists for the session, or the session does not
+        belong to this user (RLS hides the row).
+    """
+    # Load the most recent interview_plan row for this session.
+    with rls_session(user_id) as cur:
+        cur.execute(
+            """
+            SELECT plan_json
+            FROM   interview_plan
+            WHERE  session_id = %s
+              AND  user_id    = %s
+            ORDER  BY created_at DESC
+            LIMIT  1
+            """,
+            (session_id, user_id),
+        )
+        row = cur.fetchone()
+
+    if row is None:
+        raise SessionNotFound(
+            f"No plan found for session {session_id!r}. "
+            "Run POST /plan before starting the live interview."
+        )
+
+    plan_json = row[0]
+    if isinstance(plan_json, str):
+        import json as _json
+        plan_dict = _json.loads(plan_json)
+    else:
+        plan_dict = plan_json  # psycopg may already deserialise jsonb
+
+    plan = Plan.model_validate(plan_dict)
+
+    # Reconstruct a minimal dossier from stored scan rows.
+    dossier = _reconstruct_dossier(session_id, user_id)
+
+    return plan, dossier
+
+
+def _reconstruct_dossier(session_id: str, user_id: str) -> str:
+    """Build a brief dossier string from persisted interview_scan rows.
+
+    If no scan rows exist (paste-only with an empty paste), returns an empty
+    string.  The dossier is never logged (Constitution §11.2).
+    """
+    with rls_session(user_id) as cur:
+        cur.execute(
+            """
+            SELECT kind, raw_json
+            FROM   interview_scan
+            WHERE  session_id = %s
+              AND  user_id    = %s
+            ORDER  BY created_at ASC
+            """,
+            (session_id, user_id),
+        )
+        rows = cur.fetchall()
+
+    if not rows:
+        return ""
+
+    parts: list[str] = []
+    for kind, raw in rows:
+        if isinstance(raw, str):
+            import json as _json
+            data = _json.loads(raw)
+        else:
+            data = raw or {}
+
+        if kind == "github":
+            username = data.get("username", "")
+            if username:
+                parts.append(f"GitHub username: {username}")
+            repos = data.get("repos", [])
+            for repo in repos[:5]:
+                name = repo.get("name", "")
+                desc = repo.get("description", "")
+                langs = ", ".join(
+                    f"{l}: {b:,} bytes"
+                    for l, b in sorted(
+                        repo.get("language_stats", {}).items(),
+                        key=lambda kv: -kv[1],
+                    )
+                )
+                files = ", ".join(repo.get("file_list", [])[:20])
+                parts.append(
+                    f"repo: {name}"
+                    + (f" — {desc}" if desc else "")
+                    + (f"\n  languages: {langs}" if langs else "")
+                    + (f"\n  files: {files}" if files else "")
+                )
+        elif kind == "paste":
+            paste_len = data.get("paste_text_length", 0)
+            if paste_len:
+                parts.append(f"[paste-only grounding; {paste_len} chars]")
+
+    return "\n".join(parts)
+
+
+def start_live_interview(
+    session_id: str,
+    user_id: str,
+    *,
+    llm: Any,
+    stt: Any = None,
+    vocab: list[str] | None = None,
+    stream_fn: Any = None,
+    score_fn: Any = None,
+    closing_line_fn: Any = None,
+    app: Any = None,
+) -> LiveTurn:
+    """Start the live (WebSocket) interview for a session.
+
+    Verifies ownership (wrong user → ``SessionNotFound`` → route maps to 403),
+    loads the persisted plan + reconstructs the dossier, marks the session live,
+    and delegates to ``start_live_session`` from ``interview_graph``.
+
+    Parameters
+    ----------
+    session_id:
+        UUID of the existing interview_session.
+    user_id:
+        Authenticated user's UUID (from the route's JWT verification).
+    llm:
+        Injected LLM provider (kept injected so tests run without network).
+    stt:
+        Injected STT provider (optional for the live path; audio never crosses
+        the WS — STT is handled by the separate POST .../stt endpoint).
+    vocab:
+        STT vocab primer from the plan (optional).
+    stream_fn / score_fn / closing_line_fn:
+        Injected seams for testability (default to real tasks/services when None).
+    app:
+        Injected compiled live graph (default: module-level live graph).
+
+    Returns
+    -------
+    LiveTurn
+        ``question`` = first composed question, ``turn_index`` = 0, ``done``
+        = False.  ``thread_id`` identifies the checkpoint for
+        ``handle_live_turn``.
+
+    Raises
+    ------
+    SessionNotFound
+        When the session does not exist or belongs to another user.
+    """
+    # _load_plan_and_dossier already does the ownership check via RLS; a row
+    # not visible to this user_id raises SessionNotFound.
+    plan, dossier = _load_plan_and_dossier(session_id, user_id)
+
+    # Mark the session live (matches run_interview).
+    now = datetime.now(timezone.utc)
+    _set_session_status(session_id, user_id, "live", started_at=now)
+
+    live_turn = start_live_session(
+        plan=plan,
+        dossier=dossier,
+        user_id=user_id,
+        llm=llm,
+        stt=stt,
+        vocab=vocab,
+        thread_id=session_id,  # use session_id as the thread_id for resumability
+        stream_fn=stream_fn,
+        score_fn=score_fn,
+        closing_line_fn=closing_line_fn,
+        app=app,
+    )
+
+    logger.info(
+        "interview_service.start_live_interview: session=%s user=%s question_len=%d",
+        session_id,
+        user_id,
+        len(live_turn.question or ""),
+    )
+    return live_turn
+
+
+def handle_live_turn(
+    session_id: str,
+    user_id: str,
+    *,
+    answer_text: str,
+    turn_index: int,
+    topic: str | None = None,
+    skill: str | None = None,
+    level: int | None = None,
+    app: Any = None,
+) -> LiveTurn:
+    """Persist the student's answer and advance the live graph to the next turn.
+
+    THIS IS THE P1 FIX END-TO-END:
+    1. ``resume_live_turn`` injects the transcribed answer and returns the
+       compute-only judge score (never a turn_id — the graph never invents one).
+    2. ``persist_student_turn`` creates the ``interview_turn`` row → real UUID.
+    3. If ``live_turn.score`` is not None, ``persist_answer_score`` is called
+       with that real UUID.  A synthesised ``"turn-{idx}"`` string is NEVER
+       passed to ``persist_answer_score``.
+    4. A silent turn (score is None) persists the turn row but NOT an
+       answer_score row (Rule 1: never fabricate a score).
+
+    Parameters
+    ----------
+    session_id:
+        UUID of the interview_session (also the graph's thread_id).
+    user_id:
+        Authenticated user's UUID.
+    answer_text:
+        Already-transcribed answer text (audio never crosses the WS; STT
+        happened via the separate POST .../stt endpoint — spec §11.3).
+    turn_index:
+        0-based index of the student turn being answered.  The caller tracks
+        this from the ``LiveTurn.turn_index`` the graph reported.
+    topic / skill / level:
+        Optional plan metadata for enriching the interview_turn row.
+    app:
+        Injected compiled live graph (default: module-level live graph).
+
+    Returns
+    -------
+    LiveTurn
+        ``answer`` = the injected text, ``score`` = compute-only judge dict
+        (None for a silent answer), ``question`` = next question (None once
+        closed), ``done`` = True when the arc has finished.
+    """
+    # Advance the graph (compute-only; zero DB I/O inside the graph).
+    live_turn = resume_live_turn(
+        thread_id=session_id,
+        answer_text=answer_text,
+        app=app,
+    )
+
+    # --- P1 FIX: create a real interview_turn UUID, then persist score --------
+    real_turn_uuid = persist_student_turn(
+        session_id,
+        user_id,
+        turn_index=turn_index,
+        text=answer_text,
+        topic=topic,
+        skill=skill,
+        level=level,
+    )
+
+    if live_turn.score is not None:
+        # Import lazily (same pattern as main.py) to avoid circular at module load.
+        from api.services.judge_service import persist_answer_score  # noqa: PLC0415
+
+        persist_answer_score(
+            user_id=user_id,
+            turn_id=real_turn_uuid,  # REAL UUID — never "turn-{idx}"
+            score=live_turn.score,
+        )
+
+    if live_turn.done:
+        # Session arc finished — write resume_state and finalize the report.
+        _write_resume_state(
+            session_id,
+            user_id,
+            topic_index=live_turn.turn_index + 1,
+            last_question="",
+            exchange_tail=[],
+        )
+        finalize_report(
+            session_id,
+            user_id,
+            skill_name="",
+            prior_status=None,
+            prompt_version=JUDGE_PROMPT_VERSION,
+        )
+
+    logger.info(
+        "interview_service.handle_live_turn: session=%s user=%s turn=%d "
+        "real_uuid=%s scored=%s done=%s",
+        session_id,
+        user_id,
+        turn_index,
+        real_turn_uuid,
+        live_turn.score is not None,
+        live_turn.done,
+    )
+
+    return live_turn

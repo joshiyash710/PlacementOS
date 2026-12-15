@@ -593,6 +593,176 @@ class TestVerifiedSpecificCount(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Test: candidate_specific_ratio surfaced on PlanResult (Rule 1 fix)
+# ---------------------------------------------------------------------------
+
+class TestPlanResultRatio(unittest.TestCase):
+    """PlanResult.candidate_specific_ratio must be the real computed value, never fabricated."""
+
+    def test_happy_path_ratio_is_real_computed_value(self):
+        """On ok signal, candidate_specific_ratio equals verified_specific / total.
+
+        Plan: 2 topics with 2 questions each, all with known paths.
+        Expected ratio: 4/4 = 1.0.
+        """
+        scan = _make_github_scan()  # file_list includes src/main.py, src/utils.py
+        llm = FakeWorkflowLLM(json_results=[_make_plan_with_known_source()])
+        cur = _make_mock_cursor()
+        ctx = _make_rls_ctx(cur)
+
+        with patch("api.services.grounding_service.scan_github", return_value=scan), \
+             patch("api.services.grounding_service.rls_session", return_value=ctx):
+            result = run_grounding(
+                "sess-ratio-001", "user-ratio-001",
+                llm=llm, github="student", paste=None, role=None
+            )
+
+        self.assertEqual(result.signal, "ok")
+        # Both topics have 2 questions, all with verified paths → 4/4 = 1.0
+        self.assertIsNotNone(result.candidate_specific_ratio)
+        self.assertAlmostEqual(result.candidate_specific_ratio, 1.0)
+
+    def test_ungrounded_ratio_is_real_sub_threshold_value(self):
+        """On plan_ungrounded, candidate_specific_ratio is the real failing ratio, not 0.0 by default.
+
+        Plan: 1 topic with 4 questions, source path NOT in scan (k8s/deploy.yaml).
+        verified_specific=0, total=4 → ratio=0.0 is the TRUE value here.
+        """
+        scan = _make_github_scan()  # file_list does NOT include k8s/deploy.yaml
+        llm = FakeWorkflowLLM(json_results=[
+            _make_plan_with_unknown_source(),
+            _make_plan_with_unknown_source(),
+        ])
+        cur = _make_mock_cursor()
+        ctx = _make_rls_ctx(cur)
+
+        with patch("api.services.grounding_service.scan_github", return_value=scan), \
+             patch("api.services.grounding_service.rls_session", return_value=ctx):
+            result = run_grounding(
+                "sess-ratio-002", "user-ratio-002",
+                llm=llm, github="student", paste=None, role=None
+            )
+
+        self.assertEqual(result.signal, "plan_ungrounded")
+        # 0 out of 4 non-role questions verified → ratio = 0.0 (real, not fabricated)
+        self.assertIsNotNone(result.candidate_specific_ratio)
+        self.assertAlmostEqual(result.candidate_specific_ratio, 0.0)
+
+    def test_all_role_fundamental_plan_is_ungrounded_ratio_none(self):
+        """A plan with ONLY role_fundamental questions is rejected as plan_ungrounded.
+
+        The candidate-specific gate is unchanged from the services increment: a
+        fully generic plan (zero candidate-specific questions, denominator=0,
+        ratio 0.0) does not meet CANDIDATE_SPECIFIC_MIN and is not grounded in
+        the student's evidence (FR-A4), so after retry it returns plan_ungrounded.
+        The reported ratio is None (Unknown — denominator=0), never a fabricated
+        0.0 (Rule 1).
+        """
+        # Craft a plan that is ALL role_fundamental (denominator = 0).
+        all_role_plan = {
+            "topics": [
+                {
+                    "topic": "Role: OOP",
+                    "skill": "OOP",
+                    "source": {"type": "role_fundamental", "path": "role_fundamental", "commit": None},
+                    "questions": [
+                        {"level": 1, "text": "Explain inheritance.", "good_answer_covers": []},
+                        {"level": 2, "text": "Explain polymorphism.", "good_answer_covers": []},
+                    ],
+                }
+            ],
+            "candidate_summary": None,
+            "unknowns": [],
+        }
+        # Two results so both the original attempt and the retry return the
+        # same all-role plan, deterministically ending in plan_ungrounded.
+        llm = FakeWorkflowLLM(json_results=[all_role_plan, all_role_plan])
+        cur = _make_mock_cursor()
+        ctx = _make_rls_ctx(cur)
+
+        with patch("api.services.grounding_service.rls_session", return_value=ctx):
+            result = run_grounding(
+                "sess-ratio-003", "user-ratio-003",
+                llm=llm, github=None, paste="resume text", role=None
+            )
+
+        self.assertEqual(result.signal, "plan_ungrounded")
+        # denominator=0 → ratio is None (Unknown), not a fabricated 0.0
+        self.assertIsNone(result.candidate_specific_ratio)
+
+    def test_partial_ratio_mixed_known_unknown(self):
+        """Partial ratio: some questions verified, some not → real fractional ratio.
+
+        Plan: 2 questions from src/main.py (known) + 1 from k8s/deploy.yaml (unknown).
+        verified_specific=2, total=3 → ratio = 2/3 ≈ 0.667.
+        Since 2/3 < 4/5=0.8, this will retry and fail → plan_ungrounded with ratio=2/3.
+        """
+        mixed_plan = {
+            "topics": [
+                {
+                    "topic": "FastAPI",
+                    "skill": "FastAPI",
+                    "source": {"type": "repo_file", "path": "src/main.py", "commit": None},
+                    "questions": [
+                        {"level": 2, "text": "Walk me through routing.", "good_answer_covers": []},
+                        {"level": 3, "text": "Error handling?", "good_answer_covers": []},
+                    ],
+                },
+                {
+                    "topic": "Kubernetes",
+                    "skill": "Kubernetes",
+                    "source": {"type": "repo_file", "path": "k8s/deploy.yaml", "commit": None},
+                    "questions": [
+                        {"level": 2, "text": "Explain your k8s setup.", "good_answer_covers": []},
+                    ],
+                },
+            ],
+            "candidate_summary": None,
+            "unknowns": [],
+        }
+        scan = _make_github_scan()  # src/main.py known, k8s/deploy.yaml not known
+        llm = FakeWorkflowLLM(json_results=[mixed_plan, mixed_plan])
+        cur = _make_mock_cursor()
+        ctx = _make_rls_ctx(cur)
+
+        with patch("api.services.grounding_service.scan_github", return_value=scan), \
+             patch("api.services.grounding_service.rls_session", return_value=ctx):
+            result = run_grounding(
+                "sess-ratio-004", "user-ratio-004",
+                llm=llm, github="student", paste=None, role=None
+            )
+
+        self.assertEqual(result.signal, "plan_ungrounded")
+        # 2 of 3 non-role questions verified → 2/3 ≈ 0.667 (real, not invented)
+        self.assertIsNotNone(result.candidate_specific_ratio)
+        self.assertAlmostEqual(result.candidate_specific_ratio, 2 / 3, places=5)
+
+    def test_github_fallback_ratio_is_real_paste_plan(self):
+        """On github_fallback with a paste-only plan that passes, ratio is the real value."""
+        paste_plan = _make_paste_only_plan()
+        # _make_paste_only_plan has 1 resume topic (2 qs) + 1 role_fundamental (1 q).
+        # paste paths: "resume" is in _build_scan_paths_paste_only().
+        # So: total=2 (resume topic), specific=2 → ratio=1.0
+        llm = FakeWorkflowLLM(json_results=[paste_plan])
+        cur = _make_mock_cursor()
+        ctx = _make_rls_ctx(cur)
+        exc = GithubUnavailable("rate limited", reason="rate_limited")
+
+        with patch("api.services.grounding_service.scan_github", side_effect=exc), \
+             patch("api.services.grounding_service.rls_session", return_value=ctx):
+            result = run_grounding(
+                "sess-ratio-005", "user-ratio-005",
+                llm=llm, github="student",
+                paste="Python developer, 3 years experience.", role=None
+            )
+
+        self.assertEqual(result.signal, "github_fallback")
+        # paste plan: resume topic's path "resume" is in paste-only known_paths
+        self.assertIsNotNone(result.candidate_specific_ratio)
+        self.assertAlmostEqual(result.candidate_specific_ratio, 1.0)
+
+
+# ---------------------------------------------------------------------------
 # Test: isolation — wrong-user denial
 # ---------------------------------------------------------------------------
 

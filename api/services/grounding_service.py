@@ -76,6 +76,9 @@ class PlanResult:
     plan: Plan | None
     signal: str  # "ok" | "github_fallback" | "plan_ungrounded"
     github_message: str | None = None
+    candidate_specific_ratio: float | None = None
+    # None means no meaningful ratio could be computed (paste-only / no-plan /
+    # no-scan paths where the denominator is zero).  Never a fabricated number.
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +404,10 @@ def run_grounding(
     # -- Step 3: run planner + in-code verification (up to 2 attempts) -------
     plan: Plan | None = None
     ratio = 0.0
+    # Track whether ratio was computed from a real denominator (total > 0).
+    # If total == 0 (e.g. all role_fundamental / paste-only with no non-role
+    # questions), we cannot produce a meaningful ratio and must return None.
+    ratio_denominator: int = 0
 
     for attempt in range(2):
         try:
@@ -422,8 +429,16 @@ def run_grounding(
 
         # In-code source verification: lower the numerator for unverifiable paths.
         specific, total = _verified_specific_count(plan, known_paths)
+        ratio_denominator = total
         ratio = specific / total if total > 0 else 0.0
 
+        # Gate unchanged from the services increment: a plan is acceptable only
+        # when the verified candidate-specific ratio meets the threshold.  When
+        # total == 0 (all questions role_fundamental), ratio is 0.0 and the plan
+        # is rejected as plan_ungrounded — a fully generic plan is not grounded
+        # in the student's evidence (FR-A4).  (Whether all-role plans should be
+        # accepted is a deliberate FR-A4 decision, not a ratio-surfacing concern;
+        # the reported ratio is still None/Unknown on that path, never fabricated.)
         if ratio >= CANDIDATE_SPECIFIC_MIN:
             break  # plan is acceptable
 
@@ -445,11 +460,15 @@ def run_grounding(
             plan = None
 
     if plan is None:
+        # Report the real sub-threshold ratio (or None if denominator was zero).
+        # Never fabricate 0.0 when we don't actually know — None means Unknown.
+        ungrounded_ratio: float | None = ratio if ratio_denominator > 0 else None
         return PlanResult(
             plan_id=None,
             plan=None,
             signal="plan_ungrounded",
             github_message=github_message,
+            candidate_specific_ratio=ungrounded_ratio,
         )
 
     # -- Step 4: persist plan ------------------------------------------------
@@ -462,9 +481,14 @@ def run_grounding(
         provider_name,
     )
 
+    # Expose the real verified ratio.  If denominator was zero (all questions
+    # were role_fundamental so no candidate-specific gate applies), set None
+    # (Unknown) rather than fabricating a number.
+    success_ratio: float | None = ratio if ratio_denominator > 0 else None
     return PlanResult(
         plan_id=plan_id,
         plan=plan,
         signal=signal,
         github_message=github_message,
+        candidate_specific_ratio=success_ratio,
     )

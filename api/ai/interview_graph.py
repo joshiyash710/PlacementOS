@@ -25,9 +25,14 @@ Division of responsibility (hard invariants)
 * ``listen_stt`` — captures the answer via the **injected** STT provider through
   :func:`api.services.stt_service.transcribe_audio`. The provider is injected into
   the graph (not fetched with ``get_stt()``) so the graph stays testable.
-* ``judge`` — scores a turn via :func:`api.services.judge_service.score_turn`. It is
-  modelled as a **parallel sibling** of the advance path (FR-E1): judging a turn is
-  never on the critical path to the next ``ask``. See "Parallel judge" below.
+* ``judge`` — scores a turn via
+  :func:`api.services.judge_service.compute_turn_score` — the **compute-only** half
+  (zero DB I/O). It is modelled as a **parallel sibling** of the advance path
+  (FR-E1): judging a turn is never on the critical path to the next ``ask``. See
+  "Parallel judge" below. The graph NEVER invents a ``turn_id`` and NEVER writes to
+  the DB — ``interview_service`` pairs each ``scored_turns[i]`` with the REAL
+  ``interview_turn`` UUID it creates and calls ``persist_answer_score`` (the P1 fix:
+  the graph used to fabricate ``turn_id=f"turn-{idx}"``; it no longer does).
 * ``calibrate`` — **PURE. NO AI.** It calls ONLY
   :func:`api.rules.level_calibration.next_level`. It never touches an LLM or STT
   provider (Rule 3: rules decide, AI explains). A unit test asserts the injected
@@ -76,7 +81,7 @@ MUST provide at minimum::
         "stt": <STTProvider>,
         # optional seams / knobs:
         "closing_line_fn": <callable | None>,  # non-zero-answer closing seam
-        "score_fn": <callable | None>,         # defaults to judge_service.score_turn
+        "score_fn": <callable | None>,         # defaults to judge_service.compute_turn_score
         "stream_fn": <callable | None>,        # defaults to tasks.stream_interviewer
         "transcribe_fn": <callable | None>,    # defaults to stt_service.transcribe_audio
         "vocab": <list[str]>,                  # STT vocab primer (optional)
@@ -87,17 +92,63 @@ collections) in ``plan`` so callers never hand-seed the arc below level 2.
 
 Output is the final :class:`InterviewState` dict after the loop ends. The fields
 ``interviewer_lines`` (every question asked, in order), ``exchange_tail`` (the
-bounded Q/A tail), ``scored_turns`` (each ``score_turn`` return dict),
-``closing_text`` (the closing line), and ``answered_count`` are what
+bounded Q/A tail), ``scored_turns`` (each ``compute_turn_score`` return dict, WITHOUT
+a ``turn_id``), ``closing_text`` (the closing line), and ``answered_count`` are what
 ``interview_service`` reads to persist turns, run ``report_service.finalize_report``,
 and build Proof Cards. **No DB write and no report aggregation happens in this
 module** — that is interview_service's job.
+
+Live (WebSocket) drive contract — the R2c backend handoff (spec §11.3)
+----------------------------------------------------------------------
+The batch ``compiled.invoke(...)`` runs the whole arc in one call and reads answers
+from ``answers_audio``. The **live** path drives the arc ONE turn at a time over a
+WebSocket, pausing after each ``ask`` so the backend can stream the question and wait
+for the student. Per spec §11.3 audio does NOT go over the WS: STT happens via the
+separate ``POST .../stt``, so the live answer arrives as already-transcribed TEXT and
+is *injected* into the graph (the live path does NOT read ``answers_audio``).
+
+Two public functions drive it; both use a checkpointer + ``interrupt_after=["ask"]``:
+
+``start_live_session(*, plan, dossier, role=None, user_id, llm, stt=None, vocab=None,
+    thread_id=None, stream_fn=None, score_fn=None, closing_line_fn=None,
+    transcribe_fn=None) -> LiveTurn``
+    Seeds state (exactly as the batch input contract), runs ``plan``→``ask`` and
+    PAUSES after ``ask``. Returns a :class:`LiveTurn` whose ``question`` is the first
+    composed question, ``thread_id`` identifies the checkpoint thread, ``done`` is
+    ``False``, and ``score``/``answer`` are ``None`` (no turn answered yet).
+
+``resume_live_turn(*, thread_id, answer_text) -> LiveTurn``
+    Injects ``answer_text`` as the current turn's answer, resumes
+    ``listen_stt``→(``judge`` ∥ ``calibrate``)→``route`` and PAUSES at the next
+    ``ask`` (returning the next ``question``) OR runs through ``close`` (returning
+    ``closing_text`` and ``done=True``). Returns a :class:`LiveTurn` whose ``answer``
+    is the just-injected answer, ``score`` is the compute-only judge dict for THIS
+    turn (``None`` for a silent/empty answer — Rule 1), ``question`` is the next
+    question (``None`` once closed), and ``done`` signals the arc is complete.
+
+:class:`LiveTurn` fields (what R2c persists per turn):
+    ``thread_id`` (str), ``turn_index`` (int, 0-based of the turn just handled or
+    about to be asked), ``question`` (str|None — composed question text),
+    ``answer`` (str|None — the injected answer text), ``score`` (dict|None — the
+    ``compute_turn_score`` dict for this turn), ``closing_text`` (str|None),
+    ``done`` (bool). ``interview_service`` creates the real ``interview_turn`` row
+    from ``question``+``answer``, then calls
+    ``judge_service.persist_answer_score(user_id, real_turn_uuid, score)``.
+
+The in-process ``MemorySaver`` checkpointer is per-session (keyed by ``thread_id``).
+It is fine on the single-instance free tier; a durable checkpointer can replace it
+later without touching this contract.
 """
 
 from __future__ import annotations
 
+import uuid
+from dataclasses import dataclass
 from typing import Any, Callable, Iterator, TypedDict
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 
 from api.ai.llm_interface import LLMProvider
@@ -106,7 +157,7 @@ from api.ai.stt_interface import STTProvider
 from api.ai.tasks import stream_interviewer
 from api.rules.closing_zero_answer import zero_answer_closing
 from api.rules.level_calibration import next_level
-from api.services.judge_service import score_turn
+from api.services.judge_service import compute_turn_score
 from api.services.stt_service import transcribe_audio
 
 # The arc must START at <= level 2 (AC-2 / FR-B1). We seed exactly level 2.
@@ -144,9 +195,18 @@ class InterviewState(TypedDict, total=False):
     stt: STTProvider
     # seams (default to the real tasks/services when absent)
     stream_fn: Callable[..., Iterator[str]] | None
+    # score_fn: the compute-only judge seam. Signature:
+    #   score_fn(*, llm, question, answer, dossier=None) -> dict   (NO turn_id).
+    # Defaults to ``judge_service.compute_turn_score``.
     transcribe_fn: Callable[..., dict[str, object]] | None
     score_fn: Callable[..., dict[str, Any]] | None
     closing_line_fn: Callable[..., str] | None
+
+    # --- live (WebSocket) drive -------------------------------------------
+    # When set (live path), ``listen_stt`` uses this already-transcribed answer
+    # TEXT for the current turn instead of reading ``answers_audio[idx]`` (spec
+    # §11.3: audio never crosses the WS; STT runs via the separate POST .../stt).
+    injected_answer: str | None
 
     # --- output accumulators (interview_service reads these) ----------------
     interviewer_lines: list[str]
@@ -188,6 +248,59 @@ def _total_questions(plan: Plan) -> int:
     return sum(len(t.questions) for t in plan.topics)
 
 
+# Keys that the LIVE path carries in ``config["configurable"]`` instead of in graph
+# state, because the checkpointer serializes state and these are NOT serializable
+# (provider instances + Python callables). Nodes resolve them via :func:`_runtime`.
+# The BATCH path keeps them in state (no checkpointer → no serialization) and
+# :func:`_runtime` transparently falls back to state, so the batch path is unchanged.
+_RUNTIME_KEYS = (
+    "llm",
+    "stt",
+    "stream_fn",
+    "transcribe_fn",
+    "score_fn",
+    "closing_line_fn",
+)
+
+
+def _runtime(
+    state: InterviewState,
+    config: RunnableConfig | None,
+    key: str,
+    default: Any = None,
+) -> Any:
+    """Resolve a runtime object (provider/seam) from state first, else config.
+
+    Batch path: everything lives in ``state`` (returned directly).
+    Live path: non-serializable providers/seams live in
+    ``config["configurable"]`` (never checkpointed); this reads them from there.
+
+    NOTE: this module uses ``from __future__ import annotations``, so a node's
+    ``config: RunnableConfig | None`` annotation is a *string* at runtime.
+    LangGraph introspects that annotation to decide whether to inject ``config``
+    and does NOT recognise the stringized form, so it passes ``config=None``.
+    We therefore fall back to :func:`langgraph.config.get_config` (a contextvar,
+    immune to the annotation issue) when the injected ``config`` is absent.  The
+    batch path never reaches this fallback because its providers are in state.
+    """
+    val = state.get(key)
+    if val is not None:
+        return val
+    cfg = config
+    if not cfg:
+        try:
+            cfg = get_config()
+        except Exception:
+            # Called outside a LangGraph runtime (e.g. a direct unit call on the
+            # batch path) — no configurable context available.
+            cfg = None
+    if cfg:
+        configurable = cfg.get("configurable") or {}
+        if configurable.get(key) is not None:
+            return configurable[key]
+    return default
+
+
 # ---------------------------------------------------------------------------
 # Nodes
 # ---------------------------------------------------------------------------
@@ -208,24 +321,29 @@ def plan_node(state: InterviewState) -> dict[str, Any]:
         "answered_count": 0,
         "current_question": "",
         "current_answer": "",
+        "injected_answer": None,
     }
 
 
-def ask_node(state: InterviewState) -> dict[str, Any]:
+def ask_node(state: InterviewState, config: RunnableConfig | None = None) -> dict[str, Any]:
     """Compose + stream the next grounded question at the rule-chosen level.
 
     Uses the injected ``stream_fn`` (defaults to :func:`stream_interviewer`) and
     passes ONLY the bounded tail + rolling summary (FR-B8), never the full
     transcript. The streamed deltas are joined into the question line.
+
+    ``config`` carries the LLM + ``stream_fn`` on the LIVE path (not checkpointed);
+    on the batch path they live in state. :func:`_runtime` resolves either.
     """
     plan = state["plan"]
     idx = state["topic_index"]
     questions = _planned_questions(plan)
     q = questions[idx]
 
-    stream_fn = state.get("stream_fn") or stream_interviewer
+    stream_fn = _runtime(state, config, "stream_fn") or stream_interviewer
+    llm = _runtime(state, config, "llm")
     deltas = stream_fn(
-        state["llm"],
+        llm,
         dossier=state["dossier"],
         level=state["level"],
         role=state.get("role"),
@@ -244,25 +362,39 @@ def ask_node(state: InterviewState) -> dict[str, Any]:
     }
 
 
-def listen_stt_node(state: InterviewState) -> dict[str, Any]:
-    """Capture + transcribe the student's answer via the INJECTED STT provider.
+def listen_stt_node(
+    state: InterviewState, config: RunnableConfig | None = None
+) -> dict[str, Any]:
+    """Capture the student's answer for the current turn.
 
-    Uses the injected ``transcribe_fn`` (defaults to
-    :func:`api.services.stt_service.transcribe_audio`). The ``stt`` provider is
-    injected into graph state — we never call ``get_stt()`` here (testability).
+    Two modes, same node:
+
+    * **Batch** — transcribes ``answers_audio[idx]`` via the injected
+      ``transcribe_fn`` (defaults to
+      :func:`api.services.stt_service.transcribe_audio`). The ``stt`` provider is
+      injected into graph state — we never call ``get_stt()`` here (testability).
+    * **Live (WS)** — when ``injected_answer`` is present in state, that
+      already-transcribed answer TEXT is used directly and NO STT runs (spec §11.3:
+      audio never crosses the WS; STT happens via the separate ``POST .../stt``).
     """
     idx = state["topic_index"]
-    audio_list = state.get("answers_audio", [])
-    audio = audio_list[idx] if idx < len(audio_list) else b""
 
-    transcribe_fn = state.get("transcribe_fn") or transcribe_audio
-    result = transcribe_fn(
-        audio,
-        stt=state["stt"],
-        vocab=state.get("vocab", []),
-        language="en",
-    )
-    answer_text = str(result.get("text", "") or "")
+    injected = state.get("injected_answer")
+    if injected is not None:
+        # Live path: the answer arrives pre-transcribed as text. No STT call.
+        answer_text = str(injected)
+    else:
+        # Batch path: transcribe the turn's audio via the injected provider.
+        audio_list = state.get("answers_audio", [])
+        audio = audio_list[idx] if idx < len(audio_list) else b""
+        transcribe_fn = _runtime(state, config, "transcribe_fn") or transcribe_audio
+        result = transcribe_fn(
+            audio,
+            stt=_runtime(state, config, "stt"),
+            vocab=state.get("vocab", []),
+            language="en",
+        )
+        answer_text = str(result.get("text", "") or "")
 
     # Update the bounded Q/A tail (FR-B8) and accumulate answered count.
     tail = list(state.get("exchange_tail", []))
@@ -281,26 +413,33 @@ def listen_stt_node(state: InterviewState) -> dict[str, Any]:
     }
 
 
-def judge_node(state: InterviewState) -> dict[str, Any]:
-    """Score the just-captured turn (PARALLEL branch — off the critical path).
+def judge_node(
+    state: InterviewState, config: RunnableConfig | None = None
+) -> dict[str, Any]:
+    """Score the just-captured turn — COMPUTE ONLY (PARALLEL branch, off critical path).
 
-    Only runs when there is a non-empty answer (Rule 1: never fabricate a score
-    for a silent turn). Appends the composite to ``recent_scores`` so the NEXT
-    ``calibrate`` can read it, and records the full ``score_turn`` dict for
-    interview_service. This node is a sibling of ``calibrate`` (see module
-    docstring, FR-E1) and is never a blocking predecessor of the next ``ask``.
+    Calls the compute-only judge seam (default
+    :func:`api.services.judge_service.compute_turn_score`): it runs the AI judge and
+    the weighted composite but performs **zero DB I/O** and does NOT handle a
+    ``turn_id``. The graph never invents or persists a turn id (the P1 fix — the old
+    node fabricated ``turn_id=f"turn-{idx}"`` into a ``uuid`` FK column). The computed
+    dict is appended to ``scored_turns`` in-state; ``interview_service`` later pairs
+    ``scored_turns[i]`` with the REAL ``interview_turn`` UUID it creates and calls
+    ``judge_service.persist_answer_score``.
+
+    Only runs when there is a non-empty answer (Rule 1: never fabricate a score for a
+    silent turn). Appends the composite to ``recent_scores`` so the NEXT ``calibrate``
+    can read it. This node is a sibling of ``calibrate`` (see module docstring,
+    FR-E1) and is never a blocking predecessor of the next ``ask``.
     """
     answer = state.get("current_answer", "")
     if not answer.strip():
         # Silent / no-speech turn → nothing to score (Rule 1). No fabrication.
         return {}
 
-    score_fn = state.get("score_fn") or score_turn
-    idx = state["topic_index"]
+    score_fn = _runtime(state, config, "score_fn") or compute_turn_score
     result = score_fn(
-        llm=state["llm"],
-        user_id=state["user_id"],
-        turn_id=f"turn-{idx}",
+        llm=_runtime(state, config, "llm"),
         question=state.get("current_question", ""),
         answer=answer,
         dossier=state.get("dossier"),
@@ -344,16 +483,19 @@ def _loop_or_close(state: InterviewState) -> str:
     return "ask"
 
 
-def _default_closing_line(state: InterviewState) -> str:
+def _default_closing_line(
+    state: InterviewState, config: RunnableConfig | None = None
+) -> str:
     """Default non-zero-answer closing SEAM: reuse stream_interviewer (no new prompt).
 
     This is the explicitly-reported seam from the module docstring. It reuses the
     EXISTING interviewer prompt with a dedicated closing topic + hint, NOT a new
     prompt in ``api/ai/tasks.py``.
     """
-    stream_fn = state.get("stream_fn") or stream_interviewer
+    stream_fn = _runtime(state, config, "stream_fn") or stream_interviewer
+    llm = _runtime(state, config, "llm")
     deltas = stream_fn(
-        state["llm"],
+        llm,
         dossier=state["dossier"],
         level=state["level"],
         role=state.get("role"),
@@ -368,7 +510,9 @@ def _default_closing_line(state: InterviewState) -> str:
     return "".join(deltas).strip()
 
 
-def close_node(state: InterviewState) -> dict[str, Any]:
+def close_node(
+    state: InterviewState, config: RunnableConfig | None = None
+) -> dict[str, Any]:
     """Close the interview.
 
     Zero answers scored → deterministic honest closing (Rule 1: no fabricated
@@ -378,7 +522,11 @@ def close_node(state: InterviewState) -> dict[str, Any]:
     if state.get("answered_count", 0) == 0:
         return {"closing_text": zero_answer_closing()}
 
-    closing_fn = state.get("closing_line_fn") or _default_closing_line
+    closing_fn = _runtime(state, config, "closing_line_fn")
+    if closing_fn is None:
+        # Default seam needs the live providers → pass config through.
+        return {"closing_text": _default_closing_line(state, config)}
+    # A caller-supplied closing seam keeps the simple (state) signature.
     return {"closing_text": closing_fn(state)}
 
 
@@ -439,3 +587,229 @@ def compile_interview_graph():
 # A module-level compiled graph for convenience (interview_service may re-compile
 # with checkpointers etc. later; this is the plain compiled topology).
 INTERVIEW_GRAPH = compile_interview_graph()
+
+
+# ---------------------------------------------------------------------------
+# Live (WebSocket) drive — checkpointer + interrupt_after=["ask"]
+# ---------------------------------------------------------------------------
+# A module-level, in-process checkpointer keyed by thread_id. Fine on the
+# single-instance free tier; swap for a durable checkpointer later without
+# changing the start_live_session / resume_live_turn contract.
+_LIVE_CHECKPOINTER = MemorySaver()
+
+# Per-thread runtime objects (providers + callable seams) that CANNOT be
+# checkpointed (the MemorySaver serializes state, and provider instances / Python
+# callables are not msgpack-serializable). They ride in ``config["configurable"]``
+# on every ``invoke`` instead of in graph state, and are kept here keyed by
+# ``thread_id`` so :func:`resume_live_turn` can rebuild the same config without the
+# caller re-passing providers each turn. Dropped when the session closes.
+_LIVE_RUNTIME: dict[str, dict[str, Any]] = {}
+
+
+def compile_live_interview_graph(checkpointer: Any | None = None):
+    """Compile the SAME topology with a checkpointer + ``interrupt_after=["ask"]``.
+
+    The compiled app pauses after every ``ask`` node (question composed + streamed)
+    and hands control back to the caller before ``listen_stt`` captures the answer.
+    Resuming with ``invoke(None, config)`` continues ``listen_stt``→judge∥calibrate→
+    ``route`` and pauses at the next ``ask`` or runs through ``close``.
+
+    This is a separate factory from :func:`compile_interview_graph` so the batch path
+    (no checkpointer, no interrupt) is untouched.
+    """
+    saver = checkpointer if checkpointer is not None else _LIVE_CHECKPOINTER
+    return build_interview_graph().compile(
+        checkpointer=saver,
+        interrupt_after=["ask"],
+    )
+
+
+@dataclass
+class LiveTurn:
+    """One live-drive step result (the R2c persistence contract).
+
+    ``interview_service`` creates the real ``interview_turn`` row from
+    ``question`` + ``answer`` and calls
+    ``judge_service.persist_answer_score(user_id, real_turn_uuid, score)``.
+    """
+
+    thread_id: str
+    turn_index: int
+    question: str | None  # composed next question (None once closed)
+    answer: str | None  # the injected answer text for the turn just handled
+    score: dict[str, Any] | None  # compute_turn_score dict (None for silent turn)
+    closing_text: str | None  # closing line (set only on the final step)
+    done: bool  # True once the arc has run through close → END
+
+
+def _live_graph() -> Any:
+    """Lazily compile the live graph on the shared module checkpointer."""
+    global _LIVE_GRAPH
+    try:
+        return _LIVE_GRAPH
+    except NameError:  # pragma: no cover - first call
+        _LIVE_GRAPH = compile_live_interview_graph()
+        return _LIVE_GRAPH
+
+
+def _live_config(thread_id: str) -> dict[str, Any]:
+    """Build the invoke config for a live thread.
+
+    ``configurable`` carries the thread id PLUS the per-thread runtime objects
+    (providers + seams) — none of which are checkpointed. :func:`_runtime` reads
+    them inside the nodes.
+    """
+    configurable: dict[str, Any] = {"thread_id": thread_id}
+    configurable.update(_LIVE_RUNTIME.get(thread_id, {}))
+    return {"configurable": configurable}
+
+
+def _latest_score(state_values: dict[str, Any], expected_len: int) -> dict[str, Any] | None:
+    """Return the score dict for the turn just judged, if any.
+
+    A silent/empty answer produces no score (Rule 1), so ``scored_turns`` may be
+    shorter than the number of answered turns. We return the last scored dict only
+    when it corresponds to the turn just handled.
+    """
+    scored = state_values.get("scored_turns", []) or []
+    if len(scored) >= expected_len and scored:
+        return scored[-1]
+    return None
+
+
+def start_live_session(
+    *,
+    plan: Plan,
+    dossier: str,
+    user_id: str,
+    llm: LLMProvider,
+    role: str | None = None,
+    stt: STTProvider | None = None,
+    vocab: list[str] | None = None,
+    thread_id: str | None = None,
+    stream_fn: Callable[..., Iterator[str]] | None = None,
+    score_fn: Callable[..., dict[str, Any]] | None = None,
+    closing_line_fn: Callable[..., str] | None = None,
+    transcribe_fn: Callable[..., dict[str, object]] | None = None,
+    app: Any | None = None,
+) -> LiveTurn:
+    """Start a live interview: run ``plan``→``ask`` and PAUSE after the first ``ask``.
+
+    Seeds graph state from the plan/dossier/providers exactly as the batch input
+    contract, drives the checkpointed graph with ``interrupt_after=["ask"]``, and
+    returns the first composed question. No turn has been answered yet, so ``answer``
+    and ``score`` are ``None`` and ``done`` is ``False``.
+
+    Returns
+    -------
+    LiveTurn
+        ``question`` = first question, ``turn_index`` = 0, ``done`` = False.
+        ``thread_id`` identifies the checkpoint thread for :func:`resume_live_turn`.
+    """
+    app = app if app is not None else _live_graph()
+    tid = thread_id or str(uuid.uuid4())
+
+    # Register the NON-serializable runtime objects for this thread. They ride in
+    # config (not state) so the checkpointer never tries to serialize them. Only
+    # entries that are actually set are registered (so :func:`_runtime` falls back
+    # to the real defaults for the rest).
+    runtime: dict[str, Any] = {}
+    for key, val in (
+        ("llm", llm),
+        ("stt", stt),
+        ("stream_fn", stream_fn),
+        ("transcribe_fn", transcribe_fn),
+        ("score_fn", score_fn),
+        ("closing_line_fn", closing_line_fn),
+    ):
+        if val is not None:
+            runtime[key] = val
+    _LIVE_RUNTIME[tid] = runtime
+
+    cfg = _live_config(tid)
+
+    # State holds ONLY serializable domain data (Plan is Pydantic → serde handles it).
+    seed: dict[str, Any] = {
+        "plan": plan,
+        "dossier": dossier,
+        "role": role,
+        "user_id": user_id,
+        "vocab": vocab or [],
+        # live path: no batch audio; answers are injected per turn as text.
+        "answers_audio": [],
+    }
+    app.invoke(seed, cfg)
+    snap = app.get_state(cfg)
+    values = snap.values
+
+    done = not snap.next  # empty tuple → graph reached END
+    return LiveTurn(
+        thread_id=tid,
+        turn_index=values.get("topic_index", 0),
+        question=values.get("current_question") if not done else None,
+        answer=None,
+        score=None,
+        closing_text=values.get("closing_text") if done else None,
+        done=done,
+    )
+
+
+def resume_live_turn(
+    *,
+    thread_id: str,
+    answer_text: str,
+    app: Any | None = None,
+) -> LiveTurn:
+    """Inject the student's transcribed answer for the current turn and advance.
+
+    Injects ``answer_text`` (already transcribed via ``POST .../stt`` — audio never
+    crosses the WS, spec §11.3) as the current turn's answer, then resumes
+    ``listen_stt``→(``judge`` ∥ ``calibrate``)→``route`` and PAUSES at the next
+    ``ask`` (returning the next question) or runs through ``close`` (returning the
+    closing line with ``done=True``).
+
+    The injected answer is written into state via ``update_state(..., as_node="ask")``
+    so the (interrupted) ``ask`` node's downstream ``listen_stt`` reads it instead of
+    reading ``answers_audio``.
+
+    Returns
+    -------
+    LiveTurn
+        ``answer`` = the injected answer, ``score`` = the compute-only judge dict for
+        THIS turn (``None`` for a silent/empty answer — Rule 1), ``question`` = the
+        next composed question (``None`` once closed), ``done`` = arc complete.
+        ``turn_index`` is the 0-based index of the turn just handled.
+    """
+    app = app if app is not None else _live_graph()
+    cfg = _live_config(thread_id)
+
+    # Index of the turn being answered right now (before route increments it).
+    before = app.get_state(cfg).values
+    turn_index = before.get("topic_index", 0)
+    scored_before = len(before.get("scored_turns", []) or [])
+
+    # Inject the transcribed answer as if produced by the interrupted ``ask`` node,
+    # so ``listen_stt`` picks it up on resume (live mode: no STT, no audio read).
+    app.update_state(cfg, {"injected_answer": answer_text}, as_node="ask")
+    app.invoke(None, cfg)
+
+    snap = app.get_state(cfg)
+    values = snap.values
+    done = not snap.next  # reached END (close ran)
+
+    # The score for THIS turn only exists if the answer was non-empty (Rule 1).
+    score = _latest_score(values, scored_before + 1)
+
+    if done:
+        # Session finished → drop the per-thread runtime objects (no leak).
+        _LIVE_RUNTIME.pop(thread_id, None)
+
+    return LiveTurn(
+        thread_id=thread_id,
+        turn_index=turn_index,
+        question=values.get("current_question") if not done else None,
+        answer=answer_text,
+        score=score,
+        closing_text=values.get("closing_text") if done else None,
+        done=done,
+    )
