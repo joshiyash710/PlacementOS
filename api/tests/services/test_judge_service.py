@@ -14,13 +14,20 @@ Coverage
 * Isolation: insert uses the passed user_id
 * DB INSERT is emitted exactly once per call
 * is_unknown persisted in params correctly
+
+R2a additions (P1 fix — compute/persist split):
+* compute_turn_score returns all score keys, NO turn_id/user_id
+* compute_turn_score performs ZERO database I/O (rls_session never entered)
+* LLMOutputError → is_unknown path works in compute_turn_score
+* persist_answer_score INSERTs with the given real UUID turn_id
+* score_turn still computes+persists end-to-end and returns the same shape
 """
 
 from __future__ import annotations
 
 import unittest
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from api.ai.errors import LLMOutputError
 from api.tests.ai.wf_fakes import FakeWorkflowLLM
@@ -239,6 +246,297 @@ class TestCompositeFromRules(unittest.TestCase):
         r = self._run_scores(5, 2, 3, 4)
         self.assertAlmostEqual(r["composite"],
                                weighted(technical=5, depth=2, problem_solving=3, practical=4))
+
+
+# ===========================================================================
+# R2a: compute_turn_score — compute-only half (zero DB I/O)
+# ===========================================================================
+
+_COMPUTE_REQUIRED_KEYS = {
+    "technical", "depth", "problem_solving", "practical",
+    "weighted", "composite",
+    "quote_technical", "quote_depth",
+    "quote_problem_solving", "quote_practical",
+    "verdict", "note",
+    "prompt_version", "rules_version", "is_unknown",
+}
+
+_COMPUTE_FORBIDDEN_KEYS = {"turn_id", "user_id"}
+
+
+def _run_compute(llm, **overrides):
+    """Call compute_turn_score with rls_session unpatched (must never be called)."""
+    from api.services.judge_service import compute_turn_score
+    kwargs = {
+        "llm": llm,
+        "question": "Explain Python's GIL.",
+        "answer": "The GIL prevents true multi-threading in CPython.",
+        "dossier": None,
+    }
+    kwargs.update(overrides)
+    return compute_turn_score(**kwargs)
+
+
+class TestComputeTurnScoreValid(unittest.TestCase):
+    def setUp(self):
+        self.llm = FakeWorkflowLLM(json_results=[_make_valid_result()])
+        self.result = _run_compute(self.llm)
+
+    def test_all_required_keys_present(self):
+        for key in _COMPUTE_REQUIRED_KEYS:
+            with self.subTest(key=key):
+                self.assertIn(key, self.result)
+
+    def test_no_turn_id_or_user_id(self):
+        for key in _COMPUTE_FORBIDDEN_KEYS:
+            with self.subTest(key=key):
+                self.assertNotIn(key, self.result)
+
+    def test_tech_score(self):
+        self.assertEqual(self.result["technical"], 4)
+
+    def test_depth_score(self):
+        self.assertEqual(self.result["depth"], 3)
+
+    def test_ps_score(self):
+        self.assertEqual(self.result["problem_solving"], 4)
+
+    def test_prac_score(self):
+        self.assertEqual(self.result["practical"], 3)
+
+    def test_composite_equals_weighted_rule(self):
+        from api.rules.score_aggregate import weighted
+        expected = weighted(technical=4, depth=3, problem_solving=4, practical=3)
+        self.assertAlmostEqual(self.result["composite"], expected)
+
+    def test_weighted_alias_equals_composite(self):
+        self.assertEqual(self.result["weighted"], self.result["composite"])
+
+    def test_is_unknown_false(self):
+        self.assertFalse(self.result["is_unknown"])
+
+    def test_verdict_stored(self):
+        self.assertEqual(self.result["verdict"], "Strong answer")
+
+    def test_quotes_present(self):
+        for key in ("quote_technical", "quote_depth",
+                    "quote_problem_solving", "quote_practical"):
+            with self.subTest(key=key):
+                self.assertIsNotNone(self.result[key])
+
+    def test_provenance_keys_present(self):
+        self.assertIsNotNone(self.result["prompt_version"])
+        self.assertIsNotNone(self.result["rules_version"])
+
+
+class TestComputeTurnScoreZeroDBIO(unittest.TestCase):
+    """compute_turn_score must NEVER touch the database — rls_session not entered."""
+
+    def test_rls_session_never_called(self):
+        """Patch rls_session with a strict mock; assert it is never called."""
+        llm = FakeWorkflowLLM(json_results=[_make_valid_result()])
+        mock_rls = MagicMock(name="rls_session")
+        with patch("api.services.judge_service.rls_session", mock_rls):
+            _run_compute(llm)
+        mock_rls.assert_not_called()
+
+    def test_rls_session_never_called_on_llm_error(self):
+        """Even in the LLMOutputError path, no DB I/O must occur."""
+        llm = FakeWorkflowLLM(
+            json_results=[LLMOutputError("invalid JSON after retry")]
+        )
+        mock_rls = MagicMock(name="rls_session")
+        with patch("api.services.judge_service.rls_session", mock_rls):
+            result = _run_compute(llm)
+        mock_rls.assert_not_called()
+        self.assertTrue(result["is_unknown"])
+
+
+class TestComputeTurnScoreLLMOutputError(unittest.TestCase):
+    def setUp(self):
+        self.llm = FakeWorkflowLLM(
+            json_results=[LLMOutputError("invalid JSON after retry")]
+        )
+        self.result = _run_compute(self.llm)
+
+    def test_is_unknown_true(self):
+        self.assertTrue(self.result["is_unknown"])
+
+    def test_composite_none(self):
+        self.assertIsNone(self.result["composite"])
+
+    def test_weighted_none(self):
+        self.assertIsNone(self.result["weighted"])
+
+    def test_all_scores_none(self):
+        for key in ("technical", "depth", "problem_solving", "practical"):
+            with self.subTest(key=key):
+                self.assertIsNone(self.result[key])
+
+    def test_all_quotes_none(self):
+        for key in ("quote_technical", "quote_depth",
+                    "quote_problem_solving", "quote_practical"):
+            with self.subTest(key=key):
+                self.assertIsNone(self.result[key])
+
+    def test_no_turn_id_or_user_id(self):
+        for key in _COMPUTE_FORBIDDEN_KEYS:
+            with self.subTest(key=key):
+                self.assertNotIn(key, self.result)
+
+
+# ===========================================================================
+# R2a: persist_answer_score — persist-only half
+# ===========================================================================
+
+
+class TestPersistAnswerScore(unittest.TestCase):
+    """persist_answer_score INSERTs using the given real UUID turn_id."""
+
+    def _make_score_dict(self, is_unknown=False):
+        from api.services.judge_service import RULES_VERSION
+        from api.ai.tasks import JUDGE_PROMPT_VERSION
+        from api.rules.score_aggregate import weighted as _weighted
+        composite = None if is_unknown else _weighted(4, 3, 4, 3)
+        return {
+            "technical": None if is_unknown else 4,
+            "depth": None if is_unknown else 3,
+            "problem_solving": None if is_unknown else 4,
+            "practical": None if is_unknown else 3,
+            "weighted": composite,
+            "composite": composite,
+            "quote_technical": None if is_unknown else "The GIL prevents...",
+            "quote_depth": None if is_unknown else "CPython internals...",
+            "quote_problem_solving": None if is_unknown else "Identified trade-off",
+            "quote_practical": None if is_unknown else "Real asyncio example",
+            "verdict": None if is_unknown else "Strong answer",
+            "note": None if is_unknown else "Well grounded",
+            "prompt_version": JUDGE_PROMPT_VERSION,
+            "rules_version": RULES_VERSION,
+            "is_unknown": is_unknown,
+        }
+
+    def test_insert_uses_real_turn_uuid(self):
+        from api.services.judge_service import persist_answer_score
+        cursor = _FakeCursor()
+        real_turn_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        score = self._make_score_dict()
+        with patch(
+            "api.services.judge_service.rls_session",
+            side_effect=lambda uid: _rls_ctx(cursor),
+        ):
+            persist_answer_score(
+                user_id="user-bbb",
+                turn_id=real_turn_id,
+                score=score,
+            )
+        self.assertEqual(len(cursor.executed), 1)
+        sql, params = cursor.executed[0]
+        self.assertIn("INSERT INTO answer_score", sql)
+        self.assertIn(real_turn_id, params)
+
+    def test_insert_uses_passed_user_id(self):
+        from api.services.judge_service import persist_answer_score
+        cursor = _FakeCursor()
+        score = self._make_score_dict()
+        with patch(
+            "api.services.judge_service.rls_session",
+            side_effect=lambda uid: _rls_ctx(cursor),
+        ):
+            persist_answer_score(
+                user_id="user-correct",
+                turn_id="a1b2c3d4-0000-0000-0000-000000000001",
+                score=score,
+            )
+        _, params = cursor.executed[0]
+        self.assertIn("user-correct", params)
+        self.assertNotIn("user-wrong", params)
+
+    def test_insert_is_unknown_true(self):
+        from api.services.judge_service import persist_answer_score
+        cursor = _FakeCursor()
+        score = self._make_score_dict(is_unknown=True)
+        with patch(
+            "api.services.judge_service.rls_session",
+            side_effect=lambda uid: _rls_ctx(cursor),
+        ):
+            persist_answer_score(
+                user_id="user-ccc",
+                turn_id="a1b2c3d4-0000-0000-0000-000000000002",
+                score=score,
+            )
+        _, params = cursor.executed[0]
+        self.assertIn(True, params)
+        self.assertIsNone(params[6])  # weighted at position 6 is None
+
+    def test_exactly_one_insert_emitted(self):
+        from api.services.judge_service import persist_answer_score
+        cursor = _FakeCursor()
+        score = self._make_score_dict()
+        with patch(
+            "api.services.judge_service.rls_session",
+            side_effect=lambda uid: _rls_ctx(cursor),
+        ):
+            persist_answer_score(
+                user_id="user-ddd",
+                turn_id="a1b2c3d4-0000-0000-0000-000000000003",
+                score=score,
+            )
+        self.assertEqual(len(cursor.executed), 1)
+
+
+# ===========================================================================
+# R2a: score_turn backward-compat — wrapper still computes+persists end-to-end
+# ===========================================================================
+
+
+class TestScoreTurnWrapperEndToEnd(unittest.TestCase):
+    """score_turn still returns the same shape as before the split."""
+
+    def test_includes_user_id_and_turn_id(self):
+        cursor = _FakeCursor()
+        llm = FakeWorkflowLLM(json_results=[_make_valid_result()])
+        result = _run(llm, cursor, user_id="user-wrap", turn_id="turn-wrap-999")
+        self.assertEqual(result["user_id"], "user-wrap")
+        self.assertEqual(result["turn_id"], "turn-wrap-999")
+
+    def test_all_original_keys_still_present(self):
+        cursor = _FakeCursor()
+        llm = FakeWorkflowLLM(json_results=[_make_valid_result()])
+        result = _run(llm, cursor)
+        required = {
+            "user_id", "turn_id",
+            "technical", "depth", "problem_solving", "practical",
+            "weighted", "composite",
+            "quote_technical", "quote_depth",
+            "quote_problem_solving", "quote_practical",
+            "verdict", "note",
+            "prompt_version", "rules_version", "is_unknown",
+        }
+        for key in required:
+            with self.subTest(key=key):
+                self.assertIn(key, result)
+
+    def test_one_insert_emitted(self):
+        cursor = _FakeCursor()
+        llm = FakeWorkflowLLM(json_results=[_make_valid_result()])
+        _run(llm, cursor)
+        self.assertEqual(len(cursor.executed), 1)
+        sql, _ = cursor.executed[0]
+        self.assertIn("INSERT INTO answer_score", sql)
+
+    def test_llm_output_error_still_persists_row(self):
+        cursor = _FakeCursor()
+        llm = FakeWorkflowLLM(
+            json_results=[LLMOutputError("invalid JSON after retry")]
+        )
+        result = _run(llm, cursor)
+        self.assertTrue(result["is_unknown"])
+        self.assertIsNone(result["composite"])
+        self.assertEqual(len(cursor.executed), 1)
+        sql, params = cursor.executed[0]
+        self.assertIn("INSERT INTO answer_score", sql)
+        self.assertIn(True, params)
 
 
 if __name__ == "__main__":

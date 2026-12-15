@@ -23,8 +23,13 @@ from typing import Any, Iterator
 
 from api.ai.interview_graph import (
     START_LEVEL,
+    LiveTurn,
     calibrate_node,
     compile_interview_graph,
+    compile_live_interview_graph,
+    judge_node,
+    resume_live_turn,
+    start_live_session,
 )
 from api.ai.schemas.plan import (
     Plan,
@@ -115,18 +120,32 @@ def _fake_transcribe_factory(answers: list[str]):
     return _transcribe
 
 
-def _fake_score_factory(scores: list[float], llm: FakeWorkflowLLM):
-    """A ``score_fn`` seam returning a scripted composite per call (no DB)."""
+def _fake_score_factory(
+    scores: list[float],
+    llm: FakeWorkflowLLM,
+    seen_kwargs: list[dict[str, Any]] | None = None,
+):
+    """A compute-only ``score_fn`` seam returning a scripted composite (no DB).
+
+    Mirrors :func:`api.services.judge_service.compute_turn_score`: it is called with
+    ``llm``, ``question``, ``answer``, ``dossier`` and NEVER a ``turn_id``/``user_id``.
+    Optionally records every kwargs dict it receives so a test can assert the graph
+    never passes a fabricated ``turn_id``.
+    """
     box = {"i": 0}
 
-    def _score(*, llm, user_id, turn_id, question, answer, dossier=None, **kw):
+    def _score(*, llm, question, answer, dossier=None, **kw):
+        if seen_kwargs is not None:
+            seen_kwargs.append(
+                {"question": question, "answer": answer, "dossier": dossier, **kw}
+            )
         i = box["i"]
         box["i"] = i + 1
         composite = scores[i] if i < len(scores) else 3.0
         return {
-            "turn_id": turn_id,
             "composite": composite,
             "is_unknown": False,
+            "question": question,
         }
 
     return _score
@@ -329,6 +348,160 @@ class NonZeroAnswerUsesClosingSeam(unittest.TestCase):
         out = graph.invoke(inp)
         self.assertEqual(closing_counter.get("close", 0), 1)
         self.assertNotEqual(out["closing_text"], zero_answer_closing())
+
+
+class JudgeNodeIsComputeOnly(unittest.TestCase):
+    """P1 fix: judge_node calls the compute-only seam with NO fabricated turn_id."""
+
+    def test_judge_node_passes_no_turn_id_and_never_writes_db(self):
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        seen: list[dict[str, Any]] = []
+        score_fn = _fake_score_factory([4.0], llm, seen_kwargs=seen)
+
+        state = {
+            "topic_index": 0,
+            "current_question": "Explain retrieval.",
+            "current_answer": "We chunk and embed documents.",
+            "dossier": "built a RAG app",
+            "llm": llm,
+            "score_fn": score_fn,
+            "scored_turns": [],
+            "recent_scores": [],
+        }
+        out = judge_node(state)  # type: ignore[arg-type]
+
+        # Exactly one compute call, and it carried NO turn_id / user_id.
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("turn_id", seen[0])
+        self.assertNotIn("user_id", seen[0])
+        # The computed dict is accumulated in-state (no DB write possible here).
+        self.assertEqual(len(out["scored_turns"]), 1)
+        self.assertNotIn("turn_id", out["scored_turns"][0])
+        self.assertEqual(out["recent_scores"], [4.0])
+
+    def test_judge_node_skips_silent_turn(self):
+        """Rule 1: an empty answer is never scored (no fabrication)."""
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        seen: list[dict[str, Any]] = []
+        score_fn = _fake_score_factory([4.0], llm, seen_kwargs=seen)
+        state = {
+            "topic_index": 0,
+            "current_question": "Q?",
+            "current_answer": "   ",
+            "llm": llm,
+            "score_fn": score_fn,
+            "scored_turns": [],
+            "recent_scores": [],
+        }
+        out = judge_node(state)  # type: ignore[arg-type]
+        self.assertEqual(out, {})
+        self.assertEqual(seen, [])
+
+
+class LiveDriveInterruptsAfterAsk(unittest.TestCase):
+    """The live graph pauses after ``ask`` and advances one turn per resume."""
+
+    def _live_input(self, plan, llm, ask_counter, scores, seen=None):
+        return dict(
+            plan=plan,
+            dossier="student built a RAG app",
+            role="backend engineer",
+            user_id="user-123",
+            llm=llm,
+            stt=CountingSTT(),
+            vocab=["RAG"],
+            stream_fn=_fake_stream_factory(ask_counter, llm),
+            score_fn=_fake_score_factory(scores, llm, seen_kwargs=seen),
+            closing_line_fn=lambda s: "Thanks, that is the end of our session.",
+        )
+
+    def test_start_pauses_after_first_ask(self):
+        plan = _plan(3)
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        ask_counter: dict[str, int] = {}
+        app = compile_live_interview_graph()  # isolated checkpointer
+        kw = self._live_input(plan, llm, ask_counter, [5.0, 5.0, 5.0])
+
+        turn = start_live_session(app=app, **kw)
+
+        self.assertIsInstance(turn, LiveTurn)
+        self.assertFalse(turn.done)
+        self.assertTrue(turn.question)  # first question composed
+        self.assertIsNone(turn.answer)
+        self.assertIsNone(turn.score)
+        self.assertEqual(turn.turn_index, 0)
+        # Exactly ONE ask happened — the graph did NOT run to completion.
+        self.assertEqual(ask_counter["ask"], 1)
+
+    def test_resume_scores_turn_and_composes_next_question(self):
+        plan = _plan(3)
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        ask_counter: dict[str, int] = {}
+        seen: list[dict[str, Any]] = []
+        app = compile_live_interview_graph()
+        kw = self._live_input(plan, llm, ask_counter, [5.0, 5.0, 5.0], seen=seen)
+
+        start = start_live_session(app=app, **kw)
+        t1 = resume_live_turn(
+            app=app, thread_id=start.thread_id, answer_text="we chunk and embed"
+        )
+
+        # This turn got a compute-only score (no turn_id) and a NEXT question.
+        self.assertFalse(t1.done)
+        self.assertEqual(t1.answer, "we chunk and embed")
+        self.assertIsNotNone(t1.score)
+        self.assertNotIn("turn_id", t1.score)
+        self.assertEqual(t1.score["composite"], 5.0)
+        self.assertTrue(t1.question)  # the second question is composed
+        self.assertEqual(t1.turn_index, 0)
+        # The judge seam saw NO fabricated turn_id.
+        self.assertTrue(seen)
+        self.assertNotIn("turn_id", seen[0])
+        # Two asks total so far (start + after first resume), STT never touched
+        # because the answer was injected as text (spec §11.3).
+        self.assertEqual(ask_counter["ask"], 2)
+
+    def test_loop_closes_after_planned_questions(self):
+        plan = _plan(3)
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        ask_counter: dict[str, int] = {}
+        app = compile_live_interview_graph()
+        kw = self._live_input(plan, llm, ask_counter, [5.0, 5.0, 5.0])
+
+        start = start_live_session(app=app, **kw)
+        scores: list[dict[str, Any]] = []
+        last = None
+        for i, ans in enumerate(["a1", "a2", "a3"]):
+            last = resume_live_turn(
+                app=app, thread_id=start.thread_id, answer_text=ans
+            )
+            if last.score is not None:
+                scores.append(last.score)
+
+        # After the 3 planned questions are answered, the arc closes.
+        self.assertIsNotNone(last)
+        self.assertTrue(last.done)
+        self.assertIsNone(last.question)
+        self.assertEqual(
+            last.closing_text, "Thanks, that is the end of our session."
+        )
+        # Exactly 3 turns scored (no fabricated extras, Rule 1).
+        self.assertEqual(len(scores), 3)
+        # Exactly 3 asks — no stray extra question after close.
+        self.assertEqual(ask_counter["ask"], 3)
+
+    def test_silent_live_turn_scores_nothing(self):
+        """Rule 1 on the live path: an empty injected answer yields no score."""
+        plan = _plan(2)
+        llm = FakeWorkflowLLM(stream_deltas=["x"])
+        ask_counter: dict[str, int] = {}
+        app = compile_live_interview_graph()
+        kw = self._live_input(plan, llm, ask_counter, [])
+
+        start = start_live_session(app=app, **kw)
+        t1 = resume_live_turn(app=app, thread_id=start.thread_id, answer_text="")
+        self.assertIsNone(t1.score)
+        self.assertEqual(t1.answer, "")
 
 
 if __name__ == "__main__":

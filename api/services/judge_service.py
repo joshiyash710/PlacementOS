@@ -19,9 +19,17 @@ Design rules
 * The function is designed to be callable cleanly from an async/parallel
   context (FR-E1); the LangGraph graph wires concurrency at a higher level.
 
-Public function
----------------
-``score_turn(...)`` — the single entry point for the route/graph layer.
+Public functions
+----------------
+``compute_turn_score(...)`` — compute-only half; zero DB I/O.  Called by the
+  LangGraph ``judge_node`` so it never writes a fabricated ``turn_id`` into the
+  DB.
+
+``persist_answer_score(...)`` — persist-only half; takes a REAL
+  ``interview_turn`` UUID and the dict returned by ``compute_turn_score``.
+
+``score_turn(...)`` — thin wrapper = compute + persist + return.  The original
+  public entry point; backward-compatible for all existing callers.
 
 Returns a dict with all ``answer_score`` column values plus the computed
 composite so the caller does not need to re-read the DB row.
@@ -49,56 +57,61 @@ RULES_VERSION = "ai-interview-rules-v1"
 # ---------------------------------------------------------------------------
 
 
-def score_turn(
+def compute_turn_score(
     *,
     llm: LLMProvider,
-    user_id: str,
-    turn_id: str,
     question: str,
     answer: str,
     dossier: str | None = None,
     prompt_version: str = JUDGE_PROMPT_VERSION,
     rules_version: str = RULES_VERSION,
 ) -> dict[str, Any]:
-    """Judge *answer* for the given *turn_id* and persist the ``answer_score``.
+    """Compute the four-part judge result and weighted composite — NO DB I/O.
+
+    This is the compute-only half of the judge pipeline.  It runs ``run_judge``
+    and ``weighted`` but performs zero database operations.  This is what the
+    LangGraph ``judge_node`` calls so it never writes a fabricated ``turn_id``
+    string into a ``uuid NOT NULL`` FK column (P1 fix).
 
     Parameters
     ----------
     llm:
-        The LLM provider instance.  Injected by the caller so this function
-        is testable without real network.
-    user_id:
-        UUID string of the authenticated student (used for RLS).
-    turn_id:
-        UUID of the ``interview_turn`` whose answer is being judged.  Used as
-        the foreign key in the ``answer_score`` insert.
+        The LLM provider instance.  Injected by the caller.
     question:
         The verbatim question text.
     answer:
         The verbatim student answer text (corrected transcript).
     dossier:
-        Optional GitHub dossier / scan context (passed to the judge prompt for
-        grounded scoring; ``None`` is accepted).
+        Optional GitHub dossier / scan context (``None`` is accepted).
     prompt_version:
-        Judge prompt version for provenance (default ``"judge-v1"``).
+        Judge prompt version for provenance (default ``JUDGE_PROMPT_VERSION``).
     rules_version:
-        Rules module version for provenance (default from ``skill_status``).
+        Rules module version for provenance (default ``RULES_VERSION``).
 
     Returns
     -------
     dict
-        All fields that were persisted in ``answer_score``, plus:
-        * ``composite`` (float | None) — the ``weighted(...)`` score, or
-          ``None`` when ``is_unknown=True`` (all parts are None).
+        Keys (all present, some may be ``None``):
+        ``technical``, ``depth``, ``problem_solving``, ``practical`` — int|None
+        ``weighted`` — float|None (alias: ``composite``)
+        ``composite`` — float|None (convenience alias for ``weighted``)
+        ``quote_technical``, ``quote_depth``,
+        ``quote_problem_solving``, ``quote_practical`` — str|None
+        ``verdict`` — str|None
+        ``note`` — str|None
+        ``prompt_version`` — str
+        ``rules_version`` — str
+        ``is_unknown`` — bool
+
+        Note: ``turn_id`` and ``user_id`` are NOT in this dict — they are
+        supplied by ``persist_answer_score`` when writing the DB row.
 
     Notes
     -----
     * On ``LLMOutputError`` → all part scores / quotes are ``None`` and
-      ``is_unknown=True``.  The DB row is still persisted so the turn is
-      tracked.
-    * Parts with ``score=None`` (quote missing or LLM failure) contribute 0
-      to the composite rather than raising an exception, keeping the interview
-      flow uninterrupted (FR-E1).
+      ``is_unknown=True`` (Rule 1).
+    * Parts with ``score=None`` contribute 0 to the composite (FR-E1).
+    * Zero database I/O — no ``rls_session``, no cursor.
     """
     is_unknown = False
     tech_score: int | None = None
@@ -146,12 +159,58 @@ def score_turn(
         is_unknown = True
         composite = None
         logger.warning(
-            "judge_service.score_turn: LLMOutputError for turn=%s; "
+            "judge_service.compute_turn_score: LLMOutputError; "
             "marking is_unknown=True",
-            turn_id,
         )
 
-    # Persist the answer_score row via RLS-enforced session.
+    return {
+        "technical": tech_score,
+        "depth": depth_score,
+        "problem_solving": ps_score,
+        "practical": prac_score,
+        "weighted": composite,
+        "composite": composite,
+        "quote_technical": tech_quote,
+        "quote_depth": depth_quote,
+        "quote_problem_solving": ps_quote,
+        "quote_practical": prac_quote,
+        "verdict": verdict_text,
+        "note": note_text,
+        "prompt_version": prompt_version,
+        "rules_version": rules_version,
+        "is_unknown": is_unknown,
+    }
+
+
+def persist_answer_score(
+    *,
+    user_id: str,
+    turn_id: str,
+    score: dict[str, Any],
+) -> None:
+    """Persist a pre-computed score dict as an ``answer_score`` row.
+
+    Takes a REAL ``interview_turn`` UUID as ``turn_id`` and the dict produced
+    by ``compute_turn_score``.  Performs the ``INSERT INTO answer_score`` via
+    an RLS-enforced session bound to ``user_id``.
+
+    Parameters
+    ----------
+    user_id:
+        UUID string of the authenticated student (used for RLS).
+    turn_id:
+        Real UUID of the ``interview_turn`` row (FK constraint: uuid NOT NULL).
+        Must NOT be a fabricated string like ``"turn-0"`` — that would fail on
+        a live DB (this is exactly the P1 bug this split fixes).
+    score:
+        Dict returned by ``compute_turn_score``; must contain the keys
+        ``technical``, ``depth``, ``problem_solving``, ``practical``,
+        ``weighted``, ``quote_technical``, ``quote_depth``,
+        ``quote_problem_solving``, ``quote_practical``, ``verdict``, ``note``,
+        ``prompt_version``, ``rules_version``, ``is_unknown``.
+    """
+    composite = score["weighted"]
+
     with rls_session(user_id) as cur:
         cur.execute(
             """
@@ -178,48 +237,110 @@ def score_turn(
             (
                 user_id,
                 turn_id,
-                tech_score,
-                depth_score,
-                ps_score,
-                prac_score,
+                score["technical"],
+                score["depth"],
+                score["problem_solving"],
+                score["practical"],
                 composite,
-                tech_quote,
-                depth_quote,
-                ps_quote,
-                prac_quote,
-                verdict_text,
-                note_text,
-                prompt_version,
-                rules_version,
-                is_unknown,
+                score["quote_technical"],
+                score["quote_depth"],
+                score["quote_problem_solving"],
+                score["quote_practical"],
+                score["verdict"],
+                score["note"],
+                score["prompt_version"],
+                score["rules_version"],
+                score["is_unknown"],
             ),
         )
+
+    logger.info(
+        "judge_service.persist_answer_score: user=%s turn=%s composite=%s is_unknown=%s",
+        user_id,
+        turn_id,
+        composite,
+        score["is_unknown"],
+    )
+
+
+def score_turn(
+    *,
+    llm: LLMProvider,
+    user_id: str,
+    turn_id: str,
+    question: str,
+    answer: str,
+    dossier: str | None = None,
+    prompt_version: str = JUDGE_PROMPT_VERSION,
+    rules_version: str = RULES_VERSION,
+) -> dict[str, Any]:
+    """Judge *answer* for the given *turn_id* and persist the ``answer_score``.
+
+    Thin wrapper: calls ``compute_turn_score`` then ``persist_answer_score``
+    and returns the result dict augmented with ``user_id`` and ``turn_id``.
+    Backward-compatible entry point for all existing callers (e.g. the
+    transcript-correction route which legitimately holds a real ``turn_id``).
+
+    Parameters
+    ----------
+    llm:
+        The LLM provider instance.  Injected by the caller so this function
+        is testable without real network.
+    user_id:
+        UUID string of the authenticated student (used for RLS).
+    turn_id:
+        UUID of the ``interview_turn`` whose answer is being judged.  Used as
+        the foreign key in the ``answer_score`` insert.
+    question:
+        The verbatim question text.
+    answer:
+        The verbatim student answer text (corrected transcript).
+    dossier:
+        Optional GitHub dossier / scan context (passed to the judge prompt for
+        grounded scoring; ``None`` is accepted).
+    prompt_version:
+        Judge prompt version for provenance (default ``"judge-v1"``).
+    rules_version:
+        Rules module version for provenance (default from ``RULES_VERSION``).
+
+    Returns
+    -------
+    dict
+        All fields that were persisted in ``answer_score``, plus:
+        * ``user_id`` (str)
+        * ``turn_id`` (str)
+        * ``composite`` (float | None) — the ``weighted(...)`` score, or
+          ``None`` when ``is_unknown=True`` (all parts are None).
+
+    Notes
+    -----
+    * On ``LLMOutputError`` → all part scores / quotes are ``None`` and
+      ``is_unknown=True``.  The DB row is still persisted so the turn is
+      tracked.
+    * Parts with ``score=None`` (quote missing or LLM failure) contribute 0
+      to the composite rather than raising an exception, keeping the interview
+      flow uninterrupted (FR-E1).
+    """
+    result = compute_turn_score(
+        llm=llm,
+        question=question,
+        answer=answer,
+        dossier=dossier,
+        prompt_version=prompt_version,
+        rules_version=rules_version,
+    )
+    persist_answer_score(user_id=user_id, turn_id=turn_id, score=result)
 
     logger.info(
         "judge_service.score_turn: user=%s turn=%s composite=%s is_unknown=%s",
         user_id,
         turn_id,
-        composite,
-        is_unknown,
+        result["composite"],
+        result["is_unknown"],
     )
 
     return {
         "user_id": user_id,
         "turn_id": turn_id,
-        "technical": tech_score,
-        "depth": depth_score,
-        "problem_solving": ps_score,
-        "practical": prac_score,
-        "weighted": composite,
-        "quote_technical": tech_quote,
-        "quote_depth": depth_quote,
-        "quote_problem_solving": ps_quote,
-        "quote_practical": prac_quote,
-        "verdict": verdict_text,
-        "note": note_text,
-        "prompt_version": prompt_version,
-        "rules_version": rules_version,
-        "is_unknown": is_unknown,
-        # Convenience alias
-        "composite": composite,
+        **result,
     }
