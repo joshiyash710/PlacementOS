@@ -178,23 +178,21 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------
     # Routers
     # ------------------------------------------------------------------
+    from api.routes.account import router as account_router  # noqa: PLC0415
+    from api.routes.consents import router as consents_router  # noqa: PLC0415
     from api.routes.health import router as health_router  # noqa: PLC0415
     from api.routes.interviews import router as interviews_router  # noqa: PLC0415
+    from api.routes.proof_card import router as proof_card_router  # noqa: PLC0415
+    from api.routes.public_proof import router as public_proof_router  # noqa: PLC0415
     from api.routes.ws_live import router as ws_live_router  # noqa: PLC0415
 
     app.include_router(health_router)
     app.include_router(interviews_router)
     app.include_router(ws_live_router)
-
-    # TODO: include future route modules here as they ship.
-    # from api.routes.proof_card    import router as proof_card_router
-    # from api.routes.public_proof  import router as public_proof_router
-    # from api.routes.consents      import router as consents_router
-    # from api.routes.account       import router as account_router
-    # app.include_router(proof_card_router)
-    # app.include_router(public_proof_router)
-    # app.include_router(consents_router)
-    # app.include_router(account_router)
+    app.include_router(proof_card_router)
+    app.include_router(public_proof_router)
+    app.include_router(consents_router)
+    app.include_router(account_router)
 
     return app
 
