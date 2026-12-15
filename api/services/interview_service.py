@@ -741,6 +741,60 @@ def resume_session(session_id: str, user_id: str) -> dict[str, Any]:
     }
 
 
+def persist_student_turn(
+    session_id: str,
+    user_id: str,
+    *,
+    turn_index: int,
+    text: str,
+    topic: str | None = None,
+    skill: str | None = None,
+    level: int | None = None,
+    help_given: bool = False,
+) -> str:
+    """INSERT a student interview_turn row and return its real UUID.
+
+    This is the public, route-safe entry point for the R1 HTTP wave (T-API-5).
+    It wraps ``_persist_turn`` with the ``role='student'`` default and exposes a
+    clean contract so the route never reaches into the private ``_persist_turn``
+    helper.
+
+    P1-SAFE INVARIANT: the returned UUID is a real ``interview_turn.id`` value
+    generated here and stored in Postgres.  The route layer MUST pass this UUID
+    to any subsequent judge call — never a synthesised ``"turn-{idx}"`` string.
+    See the P1 turn-persistence bug in ``review.md``.
+
+    Parameters
+    ----------
+    session_id:
+        UUID of the interview_session the turn belongs to.
+    user_id:
+        Authenticated user's UUID (used for RLS).
+    turn_index:
+        Sequential turn index within the session.
+    text:
+        Transcript text for the student turn.
+    topic / skill / level / help_given:
+        Optional metadata from the interview plan.
+
+    Returns
+    -------
+    str
+        The real UUID of the persisted ``interview_turn`` row.
+    """
+    return _persist_turn(
+        session_id,
+        user_id,
+        turn_index,
+        "student",
+        text,
+        topic=topic,
+        skill=skill,
+        level=level,
+        help_given=help_given,
+    )
+
+
 def end_session(session_id: str, user_id: str) -> None:
     """Mark the session ended and trigger finalize_report.
 
