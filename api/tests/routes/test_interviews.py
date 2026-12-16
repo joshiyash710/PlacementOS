@@ -431,6 +431,71 @@ class TestStt(unittest.TestCase):
                 self.assertEqual(resp.status_code, 200)
                 self.assertTrue(resp.json()["low_confidence"])
 
+    # F-1 tests ----------------------------------------------------------------
+
+    def test_413_oversized_audio(self):
+        """F-1: Audio exceeding MAX_STT_AUDIO_BYTES → 413 audio_too_large."""
+        from api.routes.interviews import MAX_STT_AUDIO_BYTES
+
+        oversized = b"\xff" * (MAX_STT_AUDIO_BYTES + 1)
+        with _session_row_ok():
+            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                resp = _make_client(USER_A).post(
+                    f"/api/interviews/{SESSION_ID}/stt",
+                    files={"audio": ("big.webm", oversized, "audio/webm")},
+                )
+                self.assertEqual(resp.status_code, 413)
+                self.assertEqual(resp.json()["error"]["code"], "audio_too_large")
+                mock_stt.assert_not_called()
+
+    def test_415_bad_mime_type(self):
+        """F-1: Non-audio MIME type → 415 audio_type_not_supported."""
+        with _session_row_ok():
+            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                resp = _make_client(USER_A).post(
+                    f"/api/interviews/{SESSION_ID}/stt",
+                    files={"audio": ("clip.txt", b"not audio", "text/plain")},
+                )
+                self.assertEqual(resp.status_code, 415)
+                self.assertEqual(
+                    resp.json()["error"]["code"], "audio_type_not_supported"
+                )
+                mock_stt.assert_not_called()
+
+    def test_415_video_mime_type(self):
+        """F-1: video/mp4 MIME type → 415 (not in audio allowlist)."""
+        with _session_row_ok():
+            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                resp = _make_client(USER_A).post(
+                    f"/api/interviews/{SESSION_ID}/stt",
+                    files={"audio": ("clip.mp4", b"\x00" * 100, "video/mp4")},
+                )
+                self.assertEqual(resp.status_code, 415)
+                mock_stt.assert_not_called()
+
+    def test_200_normal_clip_still_works_after_f1(self):
+        """F-1: Normal audio/webm clip within size limit → 200 (regression guard)."""
+        with _session_row_ok():
+            with patch(
+                "api.routes.interviews.transcribe_audio",
+                return_value={"text": "FastAPI is great", "low_confidence": False},
+            ):
+                resp = _make_client(USER_A).post(
+                    f"/api/interviews/{SESSION_ID}/stt",
+                    files={"audio": ("clip.webm", b"\xff" * 1000, "audio/webm")},
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json()["text"], "FastAPI is great")
+
+    def test_403_checked_before_mime_guard(self):
+        """F-1: Wrong-user 403 is returned before MIME check (ordering preserved)."""
+        with _session_row_403():
+            resp = _make_client(USER_B).post(
+                f"/api/interviews/{SESSION_ID}/stt",
+                files={"audio": ("clip.txt", b"not audio", "text/plain")},
+            )
+            self.assertEqual(resp.status_code, 403)
+
 
 # ---------------------------------------------------------------------------
 # T-API-5 — POST /api/interviews/{id}/turns
@@ -806,6 +871,41 @@ class TestGetReport(unittest.TestCase):
                 resp = _make_client(USER_A).get(f"/api/interviews/{SESSION_ID}/report")
                 body = resp.json()
                 self.assertEqual(body["answers"], [])
+
+    def test_f2_rule4_guard_is_not_stripped_under_optimization(self):
+        """F-2: Rule-4 guard uses pop (not assert) so it survives python -O.
+
+        The guard must remove any forbidden key even if somehow injected into
+        the response dict.  This test monkeypatches model_dump to inject
+        'hiring_probability' and verifies the route still strips it.
+        """
+        import api.routes.interviews as _interviews_mod
+
+        # Inject a forbidden key into model_dump output for this call.
+        orig_route = _interviews_mod.ReportResponse
+
+        class _PatchedReportResponse(orig_route):
+            def model_dump(self, **kw):
+                d = super().model_dump(**kw)
+                d["hiring_probability"] = 0.75  # simulated leak
+                return d
+
+        with self._session_row_status("ready"):
+            with self._empty_rls():
+                with patch.object(
+                    _interviews_mod, "ReportResponse", _PatchedReportResponse
+                ):
+                    resp = _make_client(USER_A).get(
+                        f"/api/interviews/{SESSION_ID}/report"
+                    )
+                    self.assertEqual(resp.status_code, 200)
+                    body = resp.json()
+                    # The pop guard must have removed the forbidden field.
+                    self.assertNotIn(
+                        "hiring_probability",
+                        body,
+                        "F-2 pop guard failed: 'hiring_probability' leaked into report response",
+                    )
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,6 @@
 """Unit tests for api/services/interview_service.py — offline.
 
 All DB interactions are mocked (rls_session patched).
-The LangGraph graph is patched via compile_interview_graph.
 No real network, no real DB, no real LLM/STT.
 
 Coverage targets (T-SVC-8 acceptance criteria)
@@ -11,13 +10,6 @@ Cap enforcement:
   - Cap decrements correctly: used=0 → remaining=3 after create (1 consumed).
   - used=3 → remaining=0 after create (last slot consumed).
   - used=0, cap=4 → session INSERT is emitted (create_session happy path).
-
-run_interview:
-  - interview_turn rows get real UUIDs (not the graph's synthetic "turn-{idx}").
-  - finalize_report is invoked exactly once per run_interview call.
-  - Correct number of turn rows inserted (2 per question: interviewer + student).
-  - Graph is invoked with the correct state keys.
-  - answer_score synthetic-to-real remap UPDATE is emitted for each scored turn.
 
 resume_session:
   - Within window (started_at < 10 min ago) → returns {topic_index, last_question,
@@ -46,17 +38,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
-# ---------------------------------------------------------------------------
-# Fake providers (no network)
-# ---------------------------------------------------------------------------
-
-
-class _FakeLLM:
-    name = "fake-llm"
-
-
-class _FakeSTT:
-    name = "fake-stt"
 
 
 # ---------------------------------------------------------------------------
@@ -93,74 +74,6 @@ def _make_rls_ctx(cursor):
     ctx.__enter__ = MagicMock(return_value=cursor)
     ctx.__exit__ = MagicMock(return_value=False)
     return ctx
-
-
-# ---------------------------------------------------------------------------
-# Fake graph state (returned by compile_interview_graph().invoke())
-# ---------------------------------------------------------------------------
-
-
-def _make_fake_graph_state(
-    n_questions: int = 2,
-    answered_count: int = 2,
-    closing_text: str = "Thank you for your time.",
-) -> dict[str, Any]:
-    """Build a fake final InterviewState dict for use with the mocked graph."""
-    questions = [f"Question {i + 1}?" for i in range(n_questions)]
-    # exchange_tail is bounded to last 3; simulate full tail when n<=3.
-    exchange_tail = [(questions[i], f"Answer {i + 1}") for i in range(n_questions)]
-
-    scored_turns = []
-    for i in range(n_questions):
-        scored_turns.append(
-            {
-                "turn_id": f"turn-{i}",  # synthetic graph ID
-                "user_id": "user-test",
-                "technical": 3,
-                "depth": 3,
-                "problem_solving": 3,
-                "practical": 3,
-                "weighted": 3.0,
-                "composite": 3.0,
-                "is_unknown": False,
-            }
-        )
-
-    # Build a minimal Plan-like object with .topics
-    class _FakeTopic:
-        def __init__(self, topic, skill, questions_):
-            self.topic = topic
-            self.skill = skill
-            self.questions = questions_
-
-    class _FakeQ:
-        def __init__(self, level, text):
-            self.level = level
-            self.text = text
-
-    topics = [
-        _FakeTopic(
-            f"Topic {i + 1}",
-            f"Skill{i + 1}",
-            [_FakeQ(2, questions[i])],
-        )
-        for i in range(n_questions)
-    ]
-
-    class _FakePlan:
-        pass
-
-    plan = _FakePlan()
-    plan.topics = topics
-
-    return {
-        "plan": plan,
-        "interviewer_lines": questions,
-        "exchange_tail": exchange_tail,
-        "scored_turns": scored_turns,
-        "answered_count": answered_count,
-        "closing_text": closing_text,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -351,171 +264,6 @@ class TestCreateSessionIsolation(unittest.TestCase):
             side_effect=capturing_factory,
         ):
             create_session(expected_uid)
-
-        for uid in observed_uids:
-            self.assertEqual(uid, expected_uid,
-                             f"rls_session called with wrong user_id: {uid!r}")
-
-
-# ---------------------------------------------------------------------------
-# Tests: run_interview — turn UUIDs are real, not synthetic
-# ---------------------------------------------------------------------------
-
-
-class TestRunInterviewTurnUUIDs(unittest.TestCase):
-    """interview_turn rows get real UUIDs, not the graph's synthetic turn-{idx}."""
-
-    def _run(self, n_questions=2, user_id="user-run-1", session_id=None):
-        from api.services.interview_service import run_interview
-
-        session_id = session_id or str(uuid.uuid4())
-
-        fake_state = _make_fake_graph_state(n_questions=n_questions)
-
-        # Build a fake compiled graph.
-        fake_graph = MagicMock()
-        fake_graph.invoke.return_value = fake_state
-
-        fake_llm = _FakeLLM()
-        fake_stt = _FakeSTT()
-
-        # We need many cursors: 1 set_live + (n_questions * 2 turns) + n scored remap +
-        # 1 write_resume_state (may fail) + set_scoring + finalize_report (mocked).
-        # Use a generous pool of dummy cursors.
-        cursors = [_FakeCursor() for _ in range(50)]
-
-        all_executed: list[tuple[str, Any]] = []
-        idx = [0]
-
-        def capturing_factory(uid):
-            cur = cursors[idx[0]] if idx[0] < len(cursors) else _FakeCursor()
-            idx[0] += 1
-            # Capture all executed SQL.
-            original_execute = cur.execute
-
-            def _capture_execute(sql, params=None):
-                all_executed.append((sql.strip(), params))
-                return original_execute(sql, params)
-
-            cur.execute = _capture_execute
-            return _make_rls_ctx(cur)
-
-        with patch(
-            "api.services.interview_service.compile_interview_graph",
-            return_value=fake_graph,
-        ), patch(
-            "api.services.interview_service.rls_session",
-            side_effect=capturing_factory,
-        ), patch(
-            "api.services.interview_service.finalize_report",
-        ) as mock_finalize:
-            result = run_interview(
-                session_id,
-                user_id,
-                plan=fake_state["plan"],
-                dossier="test dossier",
-                answers_audio=[b"audio"] * n_questions,
-                llm=fake_llm,
-                stt=fake_stt,
-            )
-
-        return result, all_executed, mock_finalize
-
-    def test_turn_ids_are_valid_uuids(self):
-        """Every turn_id in the result is a valid UUID (not 'turn-{idx}')."""
-        result, _, _ = self._run(n_questions=2)
-        for tid in result["turn_ids"]:
-            parsed = uuid.UUID(tid)
-            self.assertIsNotNone(parsed)
-
-    def test_turn_ids_not_synthetic(self):
-        """No turn_id looks like the graph's synthetic 'turn-N' pattern."""
-        result, _, _ = self._run(n_questions=3)
-        for tid in result["turn_ids"]:
-            self.assertFalse(
-                tid.startswith("turn-"),
-                f"turn_id looks synthetic: {tid!r}",
-            )
-
-    def test_turn_ids_count_matches_questions(self):
-        """One student turn_id per planned question."""
-        result, _, _ = self._run(n_questions=3)
-        self.assertEqual(len(result["turn_ids"]), 3)
-
-    def test_insert_turns_emitted(self):
-        """interview_turn INSERTs are emitted (2 per question: interviewer + student)."""
-        _, all_executed, _ = self._run(n_questions=2)
-        turn_inserts = [
-            sql for sql, _ in all_executed
-            if "INSERT INTO interview_turn" in sql
-        ]
-        # 2 questions * 2 turns each = 4 turn rows
-        self.assertEqual(len(turn_inserts), 4)
-
-    def test_scored_turn_remap_update_emitted(self):
-        """UPDATE answer_score is emitted for each scored turn to remap synthetic IDs."""
-        _, all_executed, _ = self._run(n_questions=2)
-        remap_updates = [
-            sql for sql, _ in all_executed
-            if "UPDATE answer_score" in sql
-        ]
-        self.assertEqual(len(remap_updates), 2)
-
-    def test_finalize_report_called_once(self):
-        """finalize_report is called exactly once per run_interview call."""
-        _, _, mock_finalize = self._run()
-        mock_finalize.assert_called_once()
-
-    def test_answered_count_in_result(self):
-        """answered_count is propagated from the graph's final state."""
-        result, _, _ = self._run(n_questions=2, user_id="user-count")
-        self.assertEqual(result["answered_count"], 2)
-
-    def test_closing_text_in_result(self):
-        """closing_text is propagated from the graph's final state."""
-        result, _, _ = self._run()
-        self.assertEqual(result["closing_text"], "Thank you for your time.")
-
-
-# ---------------------------------------------------------------------------
-# Tests: run_interview — isolation
-# ---------------------------------------------------------------------------
-
-
-class TestRunInterviewIsolation(unittest.TestCase):
-
-    def test_rls_session_always_called_with_correct_user_id(self):
-        """Every rls_session call in run_interview uses the passed user_id."""
-        from api.services.interview_service import run_interview
-
-        expected_uid = "user-run-isolation"
-        observed_uids: list[str] = []
-        fake_state = _make_fake_graph_state(n_questions=1)
-        fake_graph = MagicMock()
-        fake_graph.invoke.return_value = fake_state
-
-        def capturing_factory(uid):
-            observed_uids.append(uid)
-            return _make_rls_ctx(_FakeCursor())
-
-        with patch(
-            "api.services.interview_service.compile_interview_graph",
-            return_value=fake_graph,
-        ), patch(
-            "api.services.interview_service.rls_session",
-            side_effect=capturing_factory,
-        ), patch(
-            "api.services.interview_service.finalize_report",
-        ):
-            run_interview(
-                str(uuid.uuid4()),
-                expected_uid,
-                plan=fake_state["plan"],
-                dossier="d",
-                answers_audio=[b"a"],
-                llm=_FakeLLM(),
-                stt=_FakeSTT(),
-            )
 
         for uid in observed_uids:
             self.assertEqual(uid, expected_uid,
@@ -863,91 +611,6 @@ class TestNoLangGraphImport(unittest.TestCase):
             [],
             f"Found langgraph import statement in interview_service: {import_lines}",
         )
-
-
-# ---------------------------------------------------------------------------
-# Tests: graph state input keys
-# ---------------------------------------------------------------------------
-
-
-class TestRunInterviewGraphInputKeys(unittest.TestCase):
-    """run_interview passes the correct keys to graph.invoke."""
-
-    def test_required_state_keys_passed_to_graph(self):
-        """plan, dossier, user_id, answers_audio, llm, stt are all in graph input."""
-        from api.services.interview_service import run_interview
-
-        fake_state = _make_fake_graph_state(n_questions=1)
-        fake_graph = MagicMock()
-        fake_graph.invoke.return_value = fake_state
-
-        def rls_factory(uid):
-            return _make_rls_ctx(_FakeCursor())
-
-        with patch(
-            "api.services.interview_service.compile_interview_graph",
-            return_value=fake_graph,
-        ), patch(
-            "api.services.interview_service.rls_session",
-            side_effect=rls_factory,
-        ), patch(
-            "api.services.interview_service.finalize_report",
-        ):
-            run_interview(
-                str(uuid.uuid4()),
-                "user-state-keys",
-                plan=fake_state["plan"],
-                dossier="my dossier",
-                answers_audio=[b"audio"],
-                llm=_FakeLLM(),
-                stt=_FakeSTT(),
-                role="Backend Engineer",
-                vocab=["Python", "FastAPI"],
-            )
-
-        called_state = fake_graph.invoke.call_args[0][0]
-        self.assertIn("plan", called_state)
-        self.assertIn("dossier", called_state)
-        self.assertIn("user_id", called_state)
-        self.assertIn("answers_audio", called_state)
-        self.assertIn("llm", called_state)
-        self.assertIn("stt", called_state)
-        self.assertIn("role", called_state)
-        self.assertIn("vocab", called_state)
-
-    def test_dossier_value_passed_correctly(self):
-        """The dossier string passed to run_interview reaches graph.invoke."""
-        from api.services.interview_service import run_interview
-
-        fake_state = _make_fake_graph_state(n_questions=1)
-        fake_graph = MagicMock()
-        fake_graph.invoke.return_value = fake_state
-        my_dossier = "unique dossier for key test"
-
-        def rls_factory(uid):
-            return _make_rls_ctx(_FakeCursor())
-
-        with patch(
-            "api.services.interview_service.compile_interview_graph",
-            return_value=fake_graph,
-        ), patch(
-            "api.services.interview_service.rls_session",
-            side_effect=rls_factory,
-        ), patch(
-            "api.services.interview_service.finalize_report",
-        ):
-            run_interview(
-                str(uuid.uuid4()),
-                "user-dossier",
-                plan=fake_state["plan"],
-                dossier=my_dossier,
-                answers_audio=[b"a"],
-                llm=_FakeLLM(),
-                stt=_FakeSTT(),
-            )
-
-        called_state = fake_graph.invoke.call_args[0][0]
-        self.assertEqual(called_state["dossier"], my_dossier)
 
 
 if __name__ == "__main__":

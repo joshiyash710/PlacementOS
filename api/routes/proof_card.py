@@ -43,6 +43,7 @@ from api.models.proof_card import (
     EditCardLabelRequest,
     EditCardLabelResponse,
 )
+from api.rules.proofcard_eligibility import ELIGIBILITY_THRESHOLD
 from api.services.db import rls_session
 
 logger = logging.getLogger(__name__)
@@ -465,11 +466,16 @@ def _load_turn_data(session_id: str, turn_id: str, user_id: str) -> dict:
 
     # Compute status via rules (FR-F1 — never from LLM).
     # Use score_aggregate.weighted already stored; derive status from it.
-    # Eligibility threshold is 3.5 (is_eligible in api/rules/proofcard_eligibility.py).
-    _ELIGIBILITY_THRESHOLD = 3.5
+    # ELIGIBILITY_THRESHOLD is imported from api/rules/proofcard_eligibility.py
+    # (single source of truth; the 3.5 literal does not appear here).
+    #
+    # TODO(rules-engineer): move the status-band mapping (Verified/Developing/Emerging)
+    # into a dedicated rules module (e.g. api/rules/proof_card_status.py) with its
+    # own TDD cycle (Constitution §13).  The route currently inlines the bands because
+    # they don't yet exist in api/rules/.
 
     # Simple status derivation for the card label.
-    if weighted_score >= _ELIGIBILITY_THRESHOLD:
+    if weighted_score >= ELIGIBILITY_THRESHOLD:
         status_label = "Verified"
         status_key = "verified"
     elif weighted_score >= 2.5:
