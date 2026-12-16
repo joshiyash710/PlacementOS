@@ -8,7 +8,7 @@ Division of responsibility (hard invariants)
 --------------------------------------------
 * This module MUST NOT import langgraph (Constitution §3.2: LangGraph is used
   EXCLUSIVELY in api.ai.interview_graph).  It consumes ONLY the public API of
-  that module: ``compile_interview_graph`` and ``InterviewState``.
+  that module: ``start_live_session``, ``resume_live_turn``, and ``LiveTurn``.
 * DB writes (interview_session, interview_turn) are via ``rls_session`` only.
 * Cap is enforced server-side via ``api.rules.interview_cap`` — never trusted
   from the client.
@@ -18,67 +18,22 @@ Division of responsibility (hard invariants)
 Public API
 ----------
     create_session(user_id, *, target_role, github, repo_url) -> dict
-    run_interview(session_id, user_id, *, plan, dossier, answers_audio,
-                  llm, stt, role, vocab) -> dict
+    start_live_interview(session_id, user_id, *, llm, ...) -> LiveTurn
+    handle_live_turn(session_id, user_id, *, answer_text, ...) -> LiveTurn
+    persist_student_turn(session_id, user_id, turn_index, text, ...) -> str
     resume_session(session_id, user_id) -> dict
     end_session(session_id, user_id) -> None
 
-T-API-3 handoff (live WS turn-by-turn drive)
---------------------------------------------
-The current ``run_interview`` drives the graph in a single blocking ``.invoke``
-call — all audio arrives up front, the graph processes all turns, and the
-completed state dict is returned.  This is correct for the SERVICE increment
-but cannot power a real-time WS session where the server must:
-
-  1. Stream a question line to the client (via WebSocket).
-  2. PAUSE — await the student's real audio chunk over the wire.
-  3. Resume — feed that audio into ``listen_stt_node`` and continue.
-
-That requires the graph to be INTERRUPTED and RESUMED between turns.  The
-extension needed in ``api/ai/interview_graph.py`` for T-API-3 is:
-
-    * Compile the graph WITH a checkpointer (e.g.
-      ``MemorySaver`` or a custom psycopg-backed ``BaseCheckpointSaver``):
-          compiled = build_interview_graph().compile(
-              checkpointer=checkpointer,
-              interrupt_after=["ask"],   # pause after each question is emitted
-          )
-    * Expose two new public functions:
-          start_live_turn(config, initial_state) -> str
-              # Runs up to and including the first "ask" node; returns the
-              # question text from state["current_question"].
-          resume_live_turn(config, audio_chunk: bytes) -> dict
-              # Injects the audio into state["answers_audio"][idx], resumes
-              # from "listen_stt" through "route", pauses after the NEXT "ask"
-              # (or returns final state at "close").
-    * ``config`` carries a ``thread_id`` = session_id so the checkpointer
-      maps resumptions to the right graph instance.
-
-HARD CONSTRAINT: ``interview_service`` must still NOT import langgraph.
-Only ``interview_graph.py`` may expose these functions; this service calls them.
-Until T-API-3 ships, the synchronous ``run_interview`` is the only entry point
-and the route layer does NOT expose a WS endpoint.
-
 DB-backed resume (resume_session)
 ----------------------------------
-Instead of relying on LangGraph's in-memory checkpointer, partial session state
-is stored in the ``interview_session`` row in a JSON ``resume_state`` column.
-The service writes ``{topic_index, last_question, exchange_tail}`` to that
-column whenever a turn completes.  ``resume_session`` reads it back and returns
-it.  After the 10-minute window (measured from ``started_at`` or the last turn
-completed) the session is marked ``incomplete`` and ``session_expired`` is
-returned.
+Partial session state is stored in the ``interview_session`` row in a JSON
+``resume_state`` column.  The service writes it after every turn via
+``handle_live_turn``.  ``resume_session`` reads it back.  After the 10-minute
+window the session is marked ``incomplete`` and ``session_expired`` is returned.
 
-NOTE: the ``resume_state`` column does NOT yet exist in the applied migrations.
-The database-engineer must add it via a new migration:
-
-    ALTER TABLE interview_session
-        ADD COLUMN IF NOT EXISTS resume_state jsonb;
-
-Until that migration lands, resume_session degrades gracefully (returns empty
-state dict) and ``run_interview`` skips the resume_state write.  A TODO is
-flagged at each point.  This is intentionally not a blocker for T-SVC-8 because
-the route + WS streaming (T-API-3) is the actual consumer of resume_session.
+NOTE: the ``resume_state`` column may not yet exist.  The database-engineer
+must add it via: ALTER TABLE interview_session ADD COLUMN IF NOT EXISTS
+resume_state jsonb;  Until then, resume_session degrades gracefully.
 """
 
 from __future__ import annotations
@@ -90,9 +45,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from api.ai.interview_graph import (
-    InterviewState,
     LiveTurn,
-    compile_interview_graph,
     resume_live_turn,
     start_live_session,
 )
@@ -348,30 +301,6 @@ def _read_session_row(session_id: str, user_id: str) -> dict[str, Any] | None:
     }
 
 
-def _extract_plan_topics(
-    state: InterviewState,
-) -> list[dict[str, Any]]:
-    """Flatten plan topics into a list of question dicts for turn persistence.
-
-    Returns a list of ``{topic, skill, level}`` in the same order the graph
-    walks them.
-    """
-    plan = state.get("plan")
-    if plan is None:
-        return []
-    result = []
-    for topic_obj in plan.topics:
-        for q in topic_obj.questions:
-            result.append(
-                {
-                    "topic": topic_obj.topic,
-                    "skill": topic_obj.skill,
-                    "level": q.level,
-                }
-            )
-    return result
-
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -449,218 +378,6 @@ def create_session(
     return {"session_id": session_id, "remaining": slots_left}
 
 
-def run_interview(
-    session_id: str,
-    user_id: str,
-    *,
-    plan: Any,
-    dossier: str,
-    answers_audio: list[bytes],
-    llm: Any,
-    stt: Any,
-    role: str | None = None,
-    vocab: list[str] | None = None,
-    prompt_version: str = JUDGE_PROMPT_VERSION,
-    skill_name: str = "",
-    prior_status: str | None = None,
-) -> dict[str, Any]:
-    """Drive one full interview run via the graph's public API.
-
-    This is the synchronous (non-streaming) entry point.  All audio arrives
-    up front; the graph processes every turn in a single ``.invoke`` call.
-    Live WS streaming is deferred to T-API-3 (see module docstring).
-
-    Parameters
-    ----------
-    session_id:
-        UUID of the existing interview_session (must be in status 'grounding').
-    user_id:
-        Authenticated user's UUID.
-    plan:
-        A ``api.ai.schemas.plan.Plan`` produced by grounding_service.
-    dossier:
-        Scan dossier string (rides the system prompt; never stored raw).
-    answers_audio:
-        One ``bytes`` per planned question, in order.
-    llm:
-        Injected LLMProvider (keeps the service testable without real keys).
-    stt:
-        Injected STTProvider (keeps the service testable without real keys).
-    role:
-        Optional target role (passed through to the graph).
-    vocab:
-        Optional STT vocab primer list.
-    prompt_version:
-        Judge prompt version for provenance (default ``"judge-v1"``).
-    skill_name:
-        Canonical skill name passed to finalize_report (FR-I5).
-    prior_status:
-        Prior skill status passed to finalize_report (for indeterminate band).
-
-    Returns
-    -------
-    dict
-        ``{turn_ids: list[str], closing_text: str, answered_count: int}``
-
-    Notes
-    -----
-    * The graph's judge node uses synthetic ``turn-{idx}`` IDs.  This service
-      substitutes REAL ``interview_turn`` UUIDs when persisting scored turns —
-      ``answer_score`` rows reference our real UUIDs, not the graph's synthetic
-      ones.
-    * Judge already runs as a parallel branch inside the graph (FR-E1).  Running
-      ``score_turn`` fully off the latency critical path is a LIVE-path concern
-      deferred to T-API-3; in this synchronous path the graph handles the
-      topology.
-    """
-    now = datetime.now(timezone.utc)
-
-    # Mark session live.
-    _set_session_status(session_id, user_id, "live", started_at=now)
-
-    # Compile the graph (plain compile — no checkpointer for this increment).
-    graph = compile_interview_graph()
-
-    # Build the input state dict (see InterviewState contract in interview_graph.py).
-    input_state: InterviewState = {
-        "plan": plan,
-        "dossier": dossier,
-        "user_id": user_id,
-        "answers_audio": answers_audio,
-        "llm": llm,
-        "stt": stt,
-    }
-    if role is not None:
-        input_state["role"] = role
-    if vocab is not None:
-        input_state["vocab"] = vocab
-
-    # Run the full graph (synchronous, all audio up front).
-    final_state: InterviewState = graph.invoke(input_state)
-
-    # Transition to scoring while we persist turns.
-    ended_at = datetime.now(timezone.utc)
-    _set_session_status(session_id, user_id, "scoring", ended_at=ended_at)
-
-    # --- Persist turns -------------------------------------------------------
-    # Plan topic metadata (for enriching turn rows).
-    topic_meta = _extract_plan_topics(final_state)
-    interviewer_lines: list[str] = final_state.get("interviewer_lines") or []
-    scored_turns: list[dict[str, Any]] = final_state.get("scored_turns") or []
-    exchange_tail: list[tuple[str, str]] = final_state.get("exchange_tail") or []
-
-    turn_ids: list[str] = []
-    turn_index = 0
-
-    # We walk the exchange_tail to get (question, answer) pairs in order.
-    # exchange_tail is bounded to the last 3 by the graph (FR-B8), so we prefer
-    # interviewer_lines for the full ordered question sequence.
-    for idx, question_text in enumerate(interviewer_lines):
-        meta = topic_meta[idx] if idx < len(topic_meta) else {}
-
-        # Persist the interviewer turn.
-        q_turn_id = _persist_turn(
-            session_id,
-            user_id,
-            turn_index,
-            "interviewer",
-            question_text,
-            topic=meta.get("topic"),
-            skill=meta.get("skill"),
-            level=meta.get("level"),
-        )
-        turn_index += 1
-
-        # Find the corresponding student answer from exchange_tail.
-        # The tail may be shorter than interviewer_lines (bounded to last 3).
-        # We use the full exchange_tail offset: tail[-n] where n = len - idx.
-        answer_text = ""
-        tail_offset = idx - (len(interviewer_lines) - len(exchange_tail))
-        if 0 <= tail_offset < len(exchange_tail):
-            answer_text = exchange_tail[tail_offset][1]
-
-        a_turn_id = _persist_turn(
-            session_id,
-            user_id,
-            turn_index,
-            "student",
-            answer_text,
-            topic=meta.get("topic"),
-            skill=meta.get("skill"),
-            level=meta.get("level"),
-        )
-        turn_index += 1
-        turn_ids.append(a_turn_id)
-
-    # --- Remap graph's synthetic turn IDs onto real DB UUIDs -----------------
-    # scored_turns from the graph use synthetic "turn-{idx}" as turn_id.
-    # answer_score rows (written by judge_service inside the graph) reference
-    # those synthetic IDs.  We now UPDATE them to the real student turn UUIDs
-    # so foreign-key integrity holds in answer_score.
-    #
-    # NOTE: judge_service already wrote answer_score rows with the synthetic IDs
-    # during the graph run.  We UPDATE those rows here to point at our real UUIDs.
-    for idx, scored in enumerate(scored_turns):
-        if idx >= len(turn_ids):
-            break
-        synthetic_id = scored.get("turn_id", f"turn-{idx}")
-        real_id = turn_ids[idx]
-        if synthetic_id == real_id:
-            continue  # already correct (should not happen in normal flow)
-        try:
-            with rls_session(user_id) as cur:
-                cur.execute(
-                    """
-                    UPDATE answer_score
-                       SET turn_id = %s
-                     WHERE turn_id = %s
-                       AND user_id = %s
-                    """,
-                    (real_id, synthetic_id, user_id),
-                )
-        except Exception:
-            logger.warning(
-                "interview_service: could not remap synthetic turn_id %s → %s "
-                "for session %s",
-                synthetic_id,
-                real_id,
-                session_id,
-            )
-
-    # --- Write resume state (best-effort; column may not exist yet) ----------
-    last_question = interviewer_lines[-1] if interviewer_lines else ""
-    _write_resume_state(
-        session_id,
-        user_id,
-        topic_index=len(interviewer_lines),
-        last_question=last_question,
-        exchange_tail=exchange_tail,
-    )
-
-    # --- Finalize report (aggregation delegated to report_service) -----------
-    finalize_report(
-        session_id,
-        user_id,
-        skill_name=skill_name,
-        prior_status=prior_status,
-        prompt_version=prompt_version,
-    )
-
-    logger.info(
-        "interview_service.run_interview: session=%s user=%s turns=%d answered=%d",
-        session_id,
-        user_id,
-        len(turn_ids),
-        final_state.get("answered_count", 0),
-    )
-
-    return {
-        "turn_ids": turn_ids,
-        "closing_text": final_state.get("closing_text") or "",
-        "answered_count": final_state.get("answered_count", 0),
-    }
-
-
 def resume_session(session_id: str, user_id: str) -> dict[str, Any]:
     """Restore a dropped session within the 10-minute resume window.
 
@@ -692,9 +409,9 @@ def resume_session(session_id: str, user_id: str) -> dict[str, Any]:
     Notes
     -----
     DB-backed resume avoids importing langgraph's in-memory checkpointer.
-    ``resume_state`` is written by ``run_interview`` after every turn completes
-    (or as often as the live WS drive decides, once T-API-3 ships).  This keeps
-    LangGraph out of the service layer entirely (Constitution §3.2).
+    ``resume_state`` is written by ``handle_live_turn`` after every turn completes
+    (once T-API-3 ships).  This keeps LangGraph out of the service layer
+    entirely (Constitution §3.2).
     """
     row = _read_session_row(session_id, user_id)
     if row is None:
@@ -807,7 +524,7 @@ def end_session(session_id: str, user_id: str) -> None:
 
     Sets ``ended_at`` and status → ``'ready'`` (finalize_report sets the final
     status; we set it here too so the row is never stuck in 'live' on an
-    explicit end call that bypasses run_interview).
+    explicit end call that bypasses the live-turn path).
 
     Parameters
     ----------
@@ -1018,7 +735,7 @@ def start_live_interview(
     # not visible to this user_id raises SessionNotFound.
     plan, dossier = _load_plan_and_dossier(session_id, user_id)
 
-    # Mark the session live (matches run_interview).
+    # Mark the session live.
     now = datetime.now(timezone.utc)
     _set_session_status(session_id, user_id, "live", started_at=now)
 

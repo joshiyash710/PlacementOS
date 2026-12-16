@@ -17,20 +17,32 @@ Client → server:
   ``{"type": "barge-in"}``  — interrupt TTS; server acknowledges with
     ``{"type": "barge-in-ack"}``
 
-Auth
-----
+Auth — two-case behavior
+-----------------------
 JWT is passed as a query parameter ``?token=<jwt>`` on the upgrade handshake
 (standard browser WebSocket API has no custom header support; query param is
 acceptable per tasks.md).  Verification uses the same ``_verify_token`` logic
-as ``get_current_user``.  Wrong-user (token for user B against user A's
-session) → handshake rejected with 403.
+as ``get_current_user``.
+
+There are two distinct rejection cases:
+
+1. **Missing or invalid token** — the upgrade handshake is REJECTED before
+   ``websocket.accept()`` is called.  The connection is closed with code 1008
+   (policy violation).  No data is ever sent.
+
+2. **Valid token, wrong-owner session** — the handshake IS accepted
+   (``websocket.accept()`` succeeds), but ``start_live_interview`` then
+   performs the ownership check via ``rls_session(user_id)``; if the session
+   belongs to a different user, RLS hides the row and ``SessionNotFound`` is
+   raised.  The WS is then closed with code 1008.  No interview data is ever
+   sent to the caller.
 
 Isolation gate
 --------------
 The session ownership check happens inside ``start_live_interview`` via RLS
 (``rls_session(user_id)`` hides rows that belong to other users).  When the
 session does not belong to the authenticated user, ``SessionNotFound`` is
-raised and the WS is closed with policy-violation code 1008.
+raised and the WS is closed with policy-violation code 1008 (case 2 above).
 
 Provider injection
 ------------------
@@ -141,7 +153,11 @@ async def live_interview_ws(
     """Live interview WebSocket endpoint (spec §11.3, T-API-3).
 
     Handshake auth: ``?token=<jwt>`` query param.
-    Wrong user or missing token → close with 1008 (policy violation / 403 semantics).
+
+    Two rejection cases (see module docstring for detail):
+      - Missing/invalid token → close 1008 BEFORE ``accept()``.
+      - Valid token but wrong-owner session → close 1008 AFTER ``accept()``
+        once RLS ownership check returns ``SessionNotFound`` (no data sent).
 
     Session ownership is enforced server-side: ``start_live_interview`` uses
     ``rls_session(user_id)`` which hides rows from other users.

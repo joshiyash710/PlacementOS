@@ -45,6 +45,29 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
+# ---------------------------------------------------------------------------
+# F-1 — STT upload guard constants
+# ---------------------------------------------------------------------------
+# 25 MB cap: spec allows up to 120s of audio; 25 MB comfortably covers
+# opus/webm at any quality setting within that window.
+MAX_STT_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB
+
+# Allowlist of accepted audio MIME types for the STT upload.
+_STT_ALLOWED_MIME = frozenset(
+    {
+        "audio/webm",
+        "audio/wav",
+        "audio/wave",
+        "audio/x-wav",
+        "audio/ogg",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/aac",
+        "audio/flac",
+        "audio/x-flac",
+    }
+)
+
 from api.deps import CurrentUser
 from api.models.session import (
     AnswerReport,
@@ -294,12 +317,46 @@ async def transcribe_stt_route(
     Status codes:
       200 — SttResponse{text, low_confidence}.
       403 — wrong-user.
+      413 — audio_too_large (upload exceeds MAX_STT_AUDIO_BYTES).
+      415 — audio_type_not_supported (MIME type not in the allowed audio set).
       422 — no_speech_detected (near-silence or no real speech).
       502 — provider failure.
     """
+    # F-1: ownership check first (preserves existing 403 ordering).
     _get_session_row(session_id, user_id)
 
+    # F-1: MIME type guard — reject non-audio before buffering.
+    content_type = (audio.content_type or "").split(";")[0].strip().lower()
+    if content_type and content_type not in _STT_ALLOWED_MIME:
+        return JSONResponse(
+            status_code=415,
+            content={
+                "error": {
+                    "code": "audio_type_not_supported",
+                    "message": (
+                        f"Content-Type '{content_type}' is not supported. "
+                        "Upload an audio file (webm, wav, ogg, mpeg, mp4, aac, flac)."
+                    ),
+                }
+            },
+        )
+
     audio_bytes = await audio.read()
+
+    # F-1: size guard — reject after buffering if over cap.
+    if len(audio_bytes) > MAX_STT_AUDIO_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "error": {
+                    "code": "audio_too_large",
+                    "message": (
+                        f"Audio upload exceeds the {MAX_STT_AUDIO_BYTES // (1024 * 1024)} MB limit. "
+                        "Clip the recording to under 120 seconds and try again."
+                    ),
+                }
+            },
+        )
 
     vocab_list: list[str] = [v.strip() for v in vocab.split(",") if v.strip()] if vocab else []
 
@@ -747,10 +804,13 @@ def get_report_route(
         rules_version=rules_version_stored,
     )
 
-    # Whitelist check: assert no odds/probability field leaks into the response.
-    # (Structural enforcement — no such field exists in ReportResponse.)
+    # F-2: Rule-4 guard — remove any odds/probability field from the serialised
+    # response dict.  ReportResponse has no such field by design, so this pop
+    # is a no-op in normal flow.  It is NOT stripped under python -O (unlike
+    # `assert`), keeping the invariant durable in production.
     response_dict = response.model_dump()
-    assert "hiring_probability" not in response_dict, "Rule 4 violation: hiring_probability in report"
+    for _forbidden_key in ("hiring_probability", "hiring_odds", "placement_probability"):
+        response_dict.pop(_forbidden_key, None)
 
     return JSONResponse(status_code=200, content=response_dict)
 
