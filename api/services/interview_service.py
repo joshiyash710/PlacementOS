@@ -40,17 +40,19 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
+from api.ai.ai_runs import AiRunRecord, AiRunSink, NullAiRunSink
 from api.ai.interview_graph import (
     LiveTurn,
     resume_live_turn,
     start_live_session,
 )
 from api.ai.schemas.plan import Plan
-from api.ai.tasks import JUDGE_PROMPT_VERSION
+from api.ai.tasks import INTERVIEWER_PROMPT_VERSION, JUDGE_PROMPT_VERSION
 from api.rules.interview_cap import INTERVIEW_DAILY_CAP, is_capped, remaining
 from api.services.db import rls_session
 from api.services.report_service import finalize_report
@@ -59,6 +61,86 @@ logger = logging.getLogger(__name__)
 
 # Resume window: a dropped session may be resumed within this many minutes.
 RESUME_WINDOW_MINUTES = 10
+
+# ---------------------------------------------------------------------------
+# First-word latency instrumentation (T-EVAL-6, NFR L1, spec §19)
+# ---------------------------------------------------------------------------
+# Target: server-side proxy for "first spoken word" < 1.5 s.
+# We wrap the stream_fn injected into start_live_session / handle_live_turn so
+# that the EXACT moment the first non-empty delta arrives is captured and stored
+# as an ``ai_run`` record (task="chat", ms=time-to-first-delta).
+#
+# The measurement uses the EXISTING AiRunSink path and the EXISTING ``ms``
+# column — NO new table, NO migration, NO new columns.
+#
+# SINK REALITY: the default sink wired here is NullAiRunSink.  The measurement
+# IS emitted through the sink on every live turn; p50/p90 aggregation in
+# ``api/jobs/latency_review.py`` becomes live once a DB-backed AiRunSink is
+# wired (the latency_review query already reads from the ``ai_run`` table).
+# Until then the records are emitted to the null sink and are not persisted.
+#
+# To wire a DB sink: pass ``sink=<DbAiRunSink instance>`` to
+# start_live_interview / handle_live_turn from the route layer, or replace
+# the module-level default via dependency injection.
+
+
+def _make_first_word_stream_fn(
+    original_stream_fn: Any,
+    sink: AiRunSink,
+    model: str,
+) -> Any:
+    """Wrap *original_stream_fn* to measure and emit first-word latency.
+
+    The returned callable has the same signature as ``stream_interviewer`` and
+    yields the same deltas unchanged.  It records ONE ``ai_run`` with
+    ``task="chat"`` and ``ms`` = milliseconds from call-time to the first
+    non-empty delta.  If the stream yields no deltas (empty response) it still
+    records with ``ok=False`` and ``ms`` = total elapsed.
+
+    The wrapper is intentionally transparent: if the original stream_fn raises,
+    the exception propagates normally (the ai_run is NOT emitted on error —
+    the graph's own node handles provider errors; this layer only measures
+    successful first deltas).
+    """
+
+    def _instrumented(llm: Any, **kwargs: Any) -> Iterator[str]:
+        t_start = time.monotonic()
+        first_emitted = False
+        for delta in original_stream_fn(llm, **kwargs):
+            if delta and not first_emitted:
+                ms = int((time.monotonic() - t_start) * 1000)
+                sink.record(
+                    AiRunRecord(
+                        task="chat",
+                        model=model,
+                        prompt_version=INTERVIEWER_PROMPT_VERSION,
+                        tokens=0,  # streaming; token count not available here
+                        ms=ms,
+                        ok=True,
+                    )
+                )
+                first_emitted = True
+            yield delta
+        if not first_emitted:
+            # Stream was empty — record with ok=False so the reviewer sees it.
+            ms = int((time.monotonic() - t_start) * 1000)
+            sink.record(
+                AiRunRecord(
+                    task="chat",
+                    model=model,
+                    prompt_version=INTERVIEWER_PROMPT_VERSION,
+                    tokens=0,
+                    ms=ms,
+                    ok=False,
+                )
+            )
+
+    return _instrumented
+
+
+def _resolve_model(llm: Any) -> str:
+    """Best-effort extraction of the model name from an LLMProvider instance."""
+    return str(getattr(llm, "model", "unknown"))
 
 
 # ---------------------------------------------------------------------------
@@ -694,6 +776,7 @@ def start_live_interview(
     score_fn: Any = None,
     closing_line_fn: Any = None,
     app: Any = None,
+    latency_sink: AiRunSink | None = None,
 ) -> LiveTurn:
     """Start the live (WebSocket) interview for a session.
 
@@ -718,6 +801,10 @@ def start_live_interview(
         Injected seams for testability (default to real tasks/services when None).
     app:
         Injected compiled live graph (default: module-level live graph).
+    latency_sink:
+        AiRunSink for first-word latency records (T-EVAL-6).  Defaults to
+        NullAiRunSink.  Pass an InMemoryAiRunSink or a DB-backed sink to
+        capture p50/p90 data.  The first-delta ms is recorded as task="chat".
 
     Returns
     -------
@@ -739,6 +826,17 @@ def start_live_interview(
     now = datetime.now(timezone.utc)
     _set_session_status(session_id, user_id, "live", started_at=now)
 
+    # T-EVAL-6: wrap the stream_fn so the first non-empty delta captures
+    # first-word latency and emits it as a "chat" ai_run record.
+    sink = latency_sink if latency_sink is not None else NullAiRunSink()
+    from api.ai.tasks import stream_interviewer as _default_stream_fn  # noqa: PLC0415
+    base_stream_fn = stream_fn if stream_fn is not None else _default_stream_fn
+    instrumented_stream_fn = _make_first_word_stream_fn(
+        base_stream_fn,
+        sink=sink,
+        model=_resolve_model(llm),
+    )
+
     live_turn = start_live_session(
         plan=plan,
         dossier=dossier,
@@ -747,7 +845,7 @@ def start_live_interview(
         stt=stt,
         vocab=vocab,
         thread_id=session_id,  # use session_id as the thread_id for resumability
-        stream_fn=stream_fn,
+        stream_fn=instrumented_stream_fn,
         score_fn=score_fn,
         closing_line_fn=closing_line_fn,
         app=app,
@@ -772,6 +870,9 @@ def handle_live_turn(
     skill: str | None = None,
     level: int | None = None,
     app: Any = None,
+    latency_sink: AiRunSink | None = None,
+    stream_fn: Any = None,
+    llm: Any = None,
 ) -> LiveTurn:
     """Persist the student's answer and advance the live graph to the next turn.
 
@@ -801,6 +902,15 @@ def handle_live_turn(
         Optional plan metadata for enriching the interview_turn row.
     app:
         Injected compiled live graph (default: module-level live graph).
+    latency_sink:
+        AiRunSink for first-word latency on the NEXT question (T-EVAL-6).
+        Defaults to NullAiRunSink.
+    stream_fn:
+        Injected stream seam (overrides default for the next question).
+        Required only if latency instrumentation needs a custom stream_fn.
+    llm:
+        Injected LLM provider (used for model name in latency records only;
+        the graph already holds the live-path llm in its configurable state).
 
     Returns
     -------
@@ -809,11 +919,26 @@ def handle_live_turn(
         (None for a silent answer), ``question`` = next question (None once
         closed), ``done`` = True when the arc has finished.
     """
+    # T-EVAL-6: if a latency sink is provided, wrap the stream_fn so the next
+    # question's first-word latency is captured.  resume_live_turn picks up the
+    # instrumented stream_fn from its configurable context when stream_fn is set.
+    effective_stream_fn: Any = None
+    if latency_sink is not None:
+        from api.ai.tasks import stream_interviewer as _default_stream_fn  # noqa: PLC0415
+        base_stream_fn = stream_fn if stream_fn is not None else _default_stream_fn
+        model_name = _resolve_model(llm) if llm is not None else "unknown"
+        effective_stream_fn = _make_first_word_stream_fn(
+            base_stream_fn,
+            sink=latency_sink,
+            model=model_name,
+        )
+
     # Advance the graph (compute-only; zero DB I/O inside the graph).
     live_turn = resume_live_turn(
         thread_id=session_id,
         answer_text=answer_text,
         app=app,
+        stream_fn=effective_stream_fn,
     )
 
     # --- P1 FIX: create a real interview_turn UUID, then persist score --------

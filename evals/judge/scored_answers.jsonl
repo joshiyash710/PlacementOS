@@ -1,0 +1,17 @@
+// JUDGE AGREEMENT GOLD SET (T-EVAL-3, spec §20 / AC-4). One JSON object per line.
+// Lines starting with "//" are comments and are ignored by the harness.
+// Row schema:
+//   question      (str)            required — the interviewer question
+//   answer        (str)            required — the transcribed student answer
+//   human_score   (number | null) the HUMAN reference composite 0..5. null = NOT YET SCORED.
+//   _template     (bool, optional) true marks an illustrative placeholder row (harness ignores it).
+//   source        (str, optional)  provenance note.
+// AC-4 gate: weighted AI-judge score within 1 point of human_score on >=80% of >=30 scored rows.
+// OWNER TODO: add ~30 real (question, answer, human_score) rows below. Do NOT invent scores.
+//
+// --- REAL PAIR (from spike/cards/924e760a.json). human_score is null: the spike's
+//     stored score of 4 is the AI score, NOT a human reference — the owner must score it. ---
+{"question": "Nice to meet you, Yash. Thinking about acadza-report-fix, under what traffic spikes or malformed report payloads does the pipeline start to fail, and what architectural changes would you make to keep it reliable?", "answer": "the data that is a very useful. So, I saw two primary failure scenarios in Akadzor report fix, concurrent request spikes, and malperformed report data. During traffic spikes, the biggest risks are LLM API rate limits, increased processing latency, resource exhaustion, and request timeouts. I would address this by moving report processing to an asynchronous architecture using Redis and Celery with controlled worker concurrency request, queuing, and retry mechanisms.", "human_score": null, "source": "spike/cards/924e760a.json (ai_score=4, verdict=solid; human score pending)"}
+// --- TEMPLATE ROWS (placeholders; harness ignores _template rows). Copy the shape, not the content. ---
+{"_template": true, "question": "PLACEHOLDER: the interviewer question goes here.", "answer": "PLACEHOLDER: the student's transcribed answer goes here.", "human_score": 3, "source": "template — replace with a real graded pair"}
+{"_template": true, "question": "PLACEHOLDER: another interviewer question.", "answer": "PLACEHOLDER: another transcribed answer.", "human_score": 5, "source": "template — replace with a real graded pair"}

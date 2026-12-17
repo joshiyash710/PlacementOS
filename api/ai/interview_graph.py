@@ -759,6 +759,7 @@ def resume_live_turn(
     thread_id: str,
     answer_text: str,
     app: Any | None = None,
+    stream_fn: Callable[..., Iterator[str]] | None = None,
 ) -> LiveTurn:
     """Inject the student's transcribed answer for the current turn and advance.
 
@@ -781,6 +782,14 @@ def resume_live_turn(
         ``turn_index`` is the 0-based index of the turn just handled.
     """
     app = app if app is not None else _live_graph()
+
+    # Allow the caller to override stream_fn for this turn (e.g. a latency-
+    # instrumented wrapper — T-EVAL-6).  Merge into the per-thread runtime so
+    # _live_config picks it up and ``ask_node`` uses it via :func:`_runtime`.
+    if stream_fn is not None:
+        runtime = _LIVE_RUNTIME.setdefault(thread_id, {})
+        runtime["stream_fn"] = stream_fn
+
     cfg = _live_config(thread_id)
 
     # Index of the turn being answered right now (before route increments it).
