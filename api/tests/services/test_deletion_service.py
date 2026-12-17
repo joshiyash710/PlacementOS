@@ -192,6 +192,26 @@ class DeleteAccountResult(unittest.TestCase):
         result = self._run()
         self.assertTrue(result.storage_deletion_attempted)
 
+    def test_storage_deletion_attempted_false_when_unwired(self):
+        """SEC4-L2: storage_deletion_attempted is False when _delete_storage_objects returns False.
+
+        The seam returns False when storage is not wired. The service must NOT
+        set storage_deletion_attempted=True in that case — it must honour the
+        return value (Constitution §11.4 / T-PRIV-1).
+        """
+        p_sess, _ = _patch_delete_session()
+        p_stor = patch(
+            "api.services.deletion_service._delete_storage_objects",
+            return_value=False,
+        )
+        with p_sess, p_stor:
+            from api.services.deletion_service import delete_account
+            result = delete_account(self.USER_A)
+        self.assertFalse(
+            result.storage_deletion_attempted,
+            "storage_deletion_attempted must be False when _delete_storage_objects returns False",
+        )
+
     def test_storage_error_recorded_in_errors(self):
         """If storage deletion raises, error must be in result.errors."""
         p_sess, _ = _patch_delete_session()
