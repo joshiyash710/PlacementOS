@@ -150,11 +150,14 @@ def delete_account(user_id: str) -> DeletionResult:
             )
 
     # Storage deletion: attempt for the user's storage prefix.
+    # SEC4-L2: capture the bool return value from _delete_storage_objects so
+    # storage_deletion_attempted reflects whether objects were ACTUALLY removed,
+    # not just whether the call was made (the seam returns False when unwired).
     storage_prefix = f"users/{user_id}"
     result.storage_prefixes_cleared.append(storage_prefix)
     try:
-        _delete_storage_objects(storage_prefix)
-        result.storage_deletion_attempted = True
+        deleted = _delete_storage_objects(storage_prefix)
+        result.storage_deletion_attempted = bool(deleted)
     except Exception as exc:
         result.errors.append(f"storage deletion failed for {storage_prefix}: {exc}")
         logger.error(

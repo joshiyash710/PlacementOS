@@ -372,6 +372,22 @@ class TestRunPlan(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+def _mic_consent_granted():
+    """Context manager: patch consent_service.has_consent to return True."""
+    return patch(
+        "api.services.consent_service.has_consent",
+        return_value=True,
+    )
+
+
+def _mic_consent_denied():
+    """Context manager: patch consent_service.has_consent to return False."""
+    return patch(
+        "api.services.consent_service.has_consent",
+        return_value=False,
+    )
+
+
 class TestStt(unittest.TestCase):
     """T-API-4: POST /api/interviews/{id}/stt."""
 
@@ -384,52 +400,67 @@ class TestStt(unittest.TestCase):
             )
             self.assertEqual(resp.status_code, 403)
 
+    def test_403_mic_consent_required(self):
+        """SEC4-M1: 403 mic_consent_required when mic consent is not granted (Rule 5 / FR-I1)."""
+        with _session_row_ok():
+            with _mic_consent_denied():
+                resp = _make_client(USER_A).post(
+                    f"/api/interviews/{SESSION_ID}/stt",
+                    files={"audio": ("clip.webm", b"\xff" * 100, "audio/webm")},
+                )
+                self.assertEqual(resp.status_code, 403)
+                body = resp.json()
+                self.assertEqual(body["error"]["code"], "mic_consent_required")
+
     def test_422_near_silence(self):
         """Near-silence (too few bytes) → 422 no_speech_detected."""
         from api.ai.errors import NoSpeechError
 
         with _session_row_ok():
-            with patch(
-                "api.routes.interviews.transcribe_audio",
-                side_effect=NoSpeechError("near-silence"),
-            ):
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.webm", b"\x00" * 5, "audio/webm")},
-                )
-                self.assertEqual(resp.status_code, 422)
-                self.assertEqual(resp.json()["error"]["code"], "no_speech_detected")
+            with _mic_consent_granted():
+                with patch(
+                    "api.routes.interviews.transcribe_audio",
+                    side_effect=NoSpeechError("near-silence"),
+                ):
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.webm", b"\x00" * 5, "audio/webm")},
+                    )
+                    self.assertEqual(resp.status_code, 422)
+                    self.assertEqual(resp.json()["error"]["code"], "no_speech_detected")
 
     def test_200_valid_audio(self):
         """200 SttResponse{text, low_confidence} for valid audio."""
         with _session_row_ok():
-            with patch(
-                "api.routes.interviews.transcribe_audio",
-                return_value={"text": "LangGraph is a library", "low_confidence": False},
-            ):
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.webm", b"\xff" * 2000, "audio/webm")},
-                    data={"vocab": "LangGraph,Python"},
-                )
-                self.assertEqual(resp.status_code, 200)
-                body = resp.json()
-                self.assertEqual(body["text"], "LangGraph is a library")
-                self.assertFalse(body["low_confidence"])
+            with _mic_consent_granted():
+                with patch(
+                    "api.routes.interviews.transcribe_audio",
+                    return_value={"text": "LangGraph is a library", "low_confidence": False},
+                ):
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.webm", b"\xff" * 2000, "audio/webm")},
+                        data={"vocab": "LangGraph,Python"},
+                    )
+                    self.assertEqual(resp.status_code, 200)
+                    body = resp.json()
+                    self.assertEqual(body["text"], "LangGraph is a library")
+                    self.assertFalse(body["low_confidence"])
 
     def test_low_confidence_flagged(self):
         """low_confidence=True is forwarded in SttResponse."""
         with _session_row_ok():
-            with patch(
-                "api.routes.interviews.transcribe_audio",
-                return_value={"text": "did you say LangGraph?", "low_confidence": True},
-            ):
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.webm", b"\xaa" * 2000, "audio/webm")},
-                )
-                self.assertEqual(resp.status_code, 200)
-                self.assertTrue(resp.json()["low_confidence"])
+            with _mic_consent_granted():
+                with patch(
+                    "api.routes.interviews.transcribe_audio",
+                    return_value={"text": "did you say LangGraph?", "low_confidence": True},
+                ):
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.webm", b"\xaa" * 2000, "audio/webm")},
+                    )
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertTrue(resp.json()["low_confidence"])
 
     # F-1 tests ----------------------------------------------------------------
 
@@ -439,53 +470,57 @@ class TestStt(unittest.TestCase):
 
         oversized = b"\xff" * (MAX_STT_AUDIO_BYTES + 1)
         with _session_row_ok():
-            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("big.webm", oversized, "audio/webm")},
-                )
-                self.assertEqual(resp.status_code, 413)
-                self.assertEqual(resp.json()["error"]["code"], "audio_too_large")
-                mock_stt.assert_not_called()
+            with _mic_consent_granted():
+                with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("big.webm", oversized, "audio/webm")},
+                    )
+                    self.assertEqual(resp.status_code, 413)
+                    self.assertEqual(resp.json()["error"]["code"], "audio_too_large")
+                    mock_stt.assert_not_called()
 
     def test_415_bad_mime_type(self):
         """F-1: Non-audio MIME type → 415 audio_type_not_supported."""
         with _session_row_ok():
-            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.txt", b"not audio", "text/plain")},
-                )
-                self.assertEqual(resp.status_code, 415)
-                self.assertEqual(
-                    resp.json()["error"]["code"], "audio_type_not_supported"
-                )
-                mock_stt.assert_not_called()
+            with _mic_consent_granted():
+                with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.txt", b"not audio", "text/plain")},
+                    )
+                    self.assertEqual(resp.status_code, 415)
+                    self.assertEqual(
+                        resp.json()["error"]["code"], "audio_type_not_supported"
+                    )
+                    mock_stt.assert_not_called()
 
     def test_415_video_mime_type(self):
         """F-1: video/mp4 MIME type → 415 (not in audio allowlist)."""
         with _session_row_ok():
-            with patch("api.routes.interviews.transcribe_audio") as mock_stt:
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.mp4", b"\x00" * 100, "video/mp4")},
-                )
-                self.assertEqual(resp.status_code, 415)
-                mock_stt.assert_not_called()
+            with _mic_consent_granted():
+                with patch("api.routes.interviews.transcribe_audio") as mock_stt:
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.mp4", b"\x00" * 100, "video/mp4")},
+                    )
+                    self.assertEqual(resp.status_code, 415)
+                    mock_stt.assert_not_called()
 
     def test_200_normal_clip_still_works_after_f1(self):
         """F-1: Normal audio/webm clip within size limit → 200 (regression guard)."""
         with _session_row_ok():
-            with patch(
-                "api.routes.interviews.transcribe_audio",
-                return_value={"text": "FastAPI is great", "low_confidence": False},
-            ):
-                resp = _make_client(USER_A).post(
-                    f"/api/interviews/{SESSION_ID}/stt",
-                    files={"audio": ("clip.webm", b"\xff" * 1000, "audio/webm")},
-                )
-                self.assertEqual(resp.status_code, 200)
-                self.assertEqual(resp.json()["text"], "FastAPI is great")
+            with _mic_consent_granted():
+                with patch(
+                    "api.routes.interviews.transcribe_audio",
+                    return_value={"text": "FastAPI is great", "low_confidence": False},
+                ):
+                    resp = _make_client(USER_A).post(
+                        f"/api/interviews/{SESSION_ID}/stt",
+                        files={"audio": ("clip.webm", b"\xff" * 1000, "audio/webm")},
+                    )
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(resp.json()["text"], "FastAPI is great")
 
     def test_403_checked_before_mime_guard(self):
         """F-1: Wrong-user 403 is returned before MIME check (ordering preserved)."""

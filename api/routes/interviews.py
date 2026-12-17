@@ -69,6 +69,7 @@ _STT_ALLOWED_MIME = frozenset(
 )
 
 from api.deps import CurrentUser
+from api.services import consent_service
 from api.models.session import (
     AnswerReport,
     CreateSessionRequest,
@@ -316,7 +317,7 @@ async def transcribe_stt_route(
 
     Status codes:
       200 — SttResponse{text, low_confidence}.
-      403 — wrong-user.
+      403 — wrong-user, OR mic_consent_required (Rule 5 / FR-I1).
       413 — audio_too_large (upload exceeds MAX_STT_AUDIO_BYTES).
       415 — audio_type_not_supported (MIME type not in the allowed audio set).
       422 — no_speech_detected (near-silence or no real speech).
@@ -324,6 +325,21 @@ async def transcribe_stt_route(
     """
     # F-1: ownership check first (preserves existing 403 ordering).
     _get_session_row(session_id, user_id)
+
+    # SEC4-M1: enforce mic consent server-side (Rule 5 / FR-I1).
+    # Must be checked AFTER ownership verification and BEFORE reading audio bytes.
+    if not consent_service.has_consent(user_id, "mic", session_id):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "code": "mic_consent_required",
+                    "message": (
+                        "Microphone consent is required before audio can be transcribed."
+                    ),
+                }
+            },
+        )
 
     # F-1: MIME type guard — reject non-audio before buffering.
     content_type = (audio.content_type or "").split(";")[0].strip().lower()

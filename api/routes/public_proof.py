@@ -26,14 +26,18 @@ does not survive restarts — acceptable for the free-tier single-instance
 deployment stated in the spec.  Any horizontal scale would require a Redis
 limiter (future ADR).
 
-Client IP is read from ``X-Forwarded-For`` (first entry) with fallback to the
-direct connection IP.  On Supabase/Fly.io deployments the proxy always sets
-this header.
+Client IP is read from the direct TCP connection by default (``request.client.host``).
+``X-Forwarded-For`` is only honoured when the ``TRUST_FORWARDED_FOR`` env var is
+set to ``1``/``true``/``yes`` — an explicit opt-in that must only be enabled when a
+trusted reverse proxy is confirmed.  This prevents XFF-spoofing from bypassing the
+per-IP rate limiter (T-SEC-3 M-1).
 """
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import os
 import time
 from collections import defaultdict, deque
 from typing import Deque
@@ -47,6 +51,15 @@ from api.services.db import rls_session, service_session
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["public"])
+
+# ---------------------------------------------------------------------------
+# T-SEC-3 M-1: Trusted-proxy flag for X-Forwarded-For handling.
+# Default is OFF so a rotating XFF header cannot spoof per-IP rate-limit buckets.
+# Set TRUST_FORWARDED_FOR=1 only when a trusted reverse proxy is confirmed.
+# ---------------------------------------------------------------------------
+_TRUST_FORWARDED_FOR: bool = os.environ.get(
+    "TRUST_FORWARDED_FOR", ""
+).lower() in ("1", "true", "yes")
 
 # ---------------------------------------------------------------------------
 # Rate limiter (stdlib only — no new dependency)
@@ -95,13 +108,37 @@ def _check_rate_limit(ip: str) -> tuple[bool, int]:
 
 
 def _get_client_ip(request: Request) -> str:
-    """Extract the client IP from X-Forwarded-For or the direct connection."""
+    """Extract the verified client IP for rate-limiting (T-SEC-3 M-1).
+
+    Default: use ``request.client.host`` (the direct TCP peer). ``X-Forwarded-For``
+    is only honoured when ``_TRUST_FORWARDED_FOR`` is explicitly enabled via the
+    ``TRUST_FORWARDED_FOR`` env var — otherwise any client can forge that header to
+    get a fresh rate-limit bucket. When trust IS enabled the first XFF entry is
+    validated with ``ipaddress.ip_address``; an invalid or empty value silently
+    falls back to ``request.client.host`` (never raises, never 500).
+    """
+    # Authoritative direct-connection IP is always the fallback.
+    direct_ip = request.client.host if request.client else "unknown"
+
+    if not _TRUST_FORWARDED_FOR:
+        # Trust mode OFF (default): ignore XFF — cannot be forged to bypass limiter.
+        return direct_ip
+
+    # Trust mode ON: honour the first XFF entry but validate it.
     xff = request.headers.get("X-Forwarded-For", "").strip()
     if xff:
-        return xff.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
+        first = xff.split(",")[0].strip()
+        try:
+            ipaddress.ip_address(first)
+            return first
+        except ValueError:
+            # Malformed XFF entry — fall back silently, never 500.
+            logger.debug(
+                "public_proof._get_client_ip: malformed XFF entry %r — "
+                "falling back to direct IP",
+                first,
+            )
+    return direct_ip
 
 
 # ---------------------------------------------------------------------------
