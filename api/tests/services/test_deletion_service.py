@@ -253,6 +253,55 @@ class DeleteFullAudioObjects(unittest.TestCase):
         prefix = mock_stor.call_args[0][0]
         self.assertIn(self.USER_A, prefix)
 
+    def test_returns_true_and_nulls_audio_ref_when_storage_deleted(self):
+        """Storage actually removed → returns True and drops the DB pointer."""
+        cur = _make_delete_cursor(rowcount_per_table=2)
+
+        @contextmanager
+        def _fake_session():
+            yield cur
+
+        p_sess = patch("api.services.deletion_service.service_session", _fake_session)
+        p_stor = patch(
+            "api.services.deletion_service._delete_storage_objects",
+            return_value=True,
+        )
+        with p_sess, p_stor:
+            from api.services.deletion_service import delete_full_audio_objects
+
+            ok = delete_full_audio_objects(self.SESSION_ID, self.USER_A)
+        self.assertTrue(ok)
+        self.assertTrue(
+            any("audio_ref" in sql and "NULL" in sql for sql, _ in cur.execute_calls)
+        )
+
+    def test_returns_false_and_keeps_audio_ref_when_storage_unwired(self):
+        """Unwired storage (no-op) → returns False and does NOT null audio_ref.
+
+        Keeping the pointer prevents orphaning the still-present object and lets
+        the retention job revisit the session (F-1 / FR-I3 / §11.4).
+        """
+        cur = _make_delete_cursor(rowcount_per_table=2)
+
+        @contextmanager
+        def _fake_session():
+            yield cur
+
+        p_sess = patch("api.services.deletion_service.service_session", _fake_session)
+        p_stor = patch(
+            "api.services.deletion_service._delete_storage_objects",
+            return_value=False,
+        )
+        with p_sess, p_stor:
+            from api.services.deletion_service import delete_full_audio_objects
+
+            ok = delete_full_audio_objects(self.SESSION_ID, self.USER_A)
+        self.assertFalse(ok)
+        self.assertFalse(
+            any("audio_ref" in sql for sql, _ in cur.execute_calls),
+            "audio_ref must NOT be nulled when storage was not actually deleted",
+        )
+
 
 # ---------------------------------------------------------------------------
 # Tests: _delete_storage_objects seam
