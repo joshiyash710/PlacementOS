@@ -192,6 +192,8 @@ def service_session() -> Generator[psycopg.Cursor, None, None]:
         * account deletion cascade   (T-SVC-10, spec §11.13 / FR-I4)
         * full data export ZIP        (T-SVC-9,  spec §11.13 / FR-I4)
         * scheduled audio retention   (T-PRIV-1, spec §12.12 / FR-I3)
+        * keep-alive ``SELECT 1``     (T-PRIV-3, OQ-G) — reads NO user data; it
+          only needs a connection, so the RLS-bypass concern does not apply.
 
     Every other service MUST use ``rls_session`` instead.  Using this
     context manager outside the three approved operations is a security

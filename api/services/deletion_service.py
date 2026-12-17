@@ -87,18 +87,24 @@ class DeletionResult:
 # Storage deletion seam
 # ---------------------------------------------------------------------------
 
-def _delete_storage_objects(prefix: str) -> None:
+def _delete_storage_objects(prefix: str) -> bool:
     """Delete all Supabase storage objects whose key starts with *prefix*.
+
+    Returns ``True`` only when objects were actually removed; ``False`` when the
+    storage client is not yet wired (no-op seam). Callers MUST honour the return
+    value — in particular the retention job must NOT mark a session's audio as
+    deleted when this returns ``False`` (otherwise the audio is recorded as gone
+    while the object persists, and the session never gets revisited — see
+    T-PRIV-1 / FR-I3 / Constitution §11.4).
 
     TODO (T-PRIV-1 / storage wiring): Wire the actual Supabase storage client
     here once storage credentials are available. The client call will be:
         supabase.storage.from_("recordings").remove([prefix + "/"])
-    or equivalent bulk-delete call for the bucket. Until wired, this function
-    is a documented no-op seam so callers (delete_account, delete_full_audio)
-    can be tested in isolation.
+    and this function should return ``True`` on a confirmed delete. Until wired,
+    it is a documented no-op seam returning ``False``.
 
-    This function is intentionally mockable: tests patch it to verify that
-    delete_account invokes it with the correct user prefix.
+    This function is intentionally mockable: tests patch it to verify callers
+    invoke it with the correct prefix.
     """
     # TODO: implement when Supabase storage client is wired (T-PRIV-1).
     logger.warning(
@@ -106,6 +112,7 @@ def _delete_storage_objects(prefix: str) -> None:
         "(T-PRIV-1). Objects under prefix=%r were NOT deleted from storage.",
         prefix,
     )
+    return False
 
 
 def delete_account(user_id: str) -> DeletionResult:
@@ -158,17 +165,25 @@ def delete_account(user_id: str) -> DeletionResult:
     return result
 
 
-def delete_full_audio_objects(session_id: str, user_id: str) -> None:
+def delete_full_audio_objects(session_id: str, user_id: str) -> bool:
     """Retention seam: delete full audio storage objects for a session.
 
-    Called by report_service after the interview report is ready and the
-    clip-pick window has passed (FR-I3, Constitution section 11.4). Removes
-    the full audio storage object for the given session and nulls the
-    audio_ref column on all interview_turn rows for that session.
+    Called by the retention job (T-PRIV-1) after the interview report is ready
+    and the clip-pick window has passed (FR-I3, Constitution §11.4). Deletes the
+    full audio storage object, then — only if that succeeded — nulls the
+    ``audio_ref`` column on the session's ``interview_turn`` rows.
 
-    The scheduled retention JOB (T-PRIV-1) is NOT implemented here -- this
-    function is the callable primitive that report_service invokes. The job
-    will call this function (or query sessions directly) in the future.
+    Storage is deleted BEFORE the DB pointer is cleared so a failed/unwired
+    storage delete never orphans an object (pointer kept → the retention job can
+    revisit the session once storage is wired).
+
+    Returns
+    -------
+    bool
+        ``True`` when the storage object was actually removed (and audio_ref
+        nulled); ``False`` when storage is not wired yet (nothing deleted,
+        audio_ref retained). The caller MUST NOT mark the session as deleted on
+        a ``False`` result.
 
     Parameters
     ----------
@@ -178,7 +193,18 @@ def delete_full_audio_objects(session_id: str, user_id: str) -> None:
         UUID string of the owning student. Used for the WHERE clause guard
         and for the storage prefix.
     """
-    # Null out audio_ref on all turns for this session.
+    # Delete the storage object FIRST; only drop the DB pointer if it worked.
+    audio_prefix = f"users/{user_id}/sessions/{session_id}/full_audio"
+    deleted = _delete_storage_objects(audio_prefix)
+    if not deleted:
+        logger.warning(
+            "deletion_service.delete_full_audio_objects: storage not wired — "
+            "audio_ref RETAINED for session=%s; not marking deleted.",
+            session_id,
+        )
+        return False
+
+    # Storage object is gone — now null audio_ref on all turns for this session.
     with service_session() as cur:
         cur.execute(
             "UPDATE interview_turn SET audio_ref = NULL"
@@ -187,14 +213,11 @@ def delete_full_audio_objects(session_id: str, user_id: str) -> None:
         )
         rowcount = cur.rowcount
     logger.info(
-        "deletion_service.delete_full_audio_objects: nulled audio_ref "
-        "on %d turns for session=%s",
+        "deletion_service.delete_full_audio_objects: deleted storage + nulled "
+        "audio_ref on %d turns for session=%s",
         rowcount, session_id,
     )
-
-    # Delete the storage objects for this session's full audio.
-    audio_prefix = f"users/{user_id}/sessions/{session_id}/full_audio"
-    _delete_storage_objects(audio_prefix)
+    return True
 
 
 def _delete_table_rows(cur: Any, table: str, user_id: str) -> int:
