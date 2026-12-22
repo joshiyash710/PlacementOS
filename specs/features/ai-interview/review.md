@@ -97,3 +97,22 @@ These do **not** require re-authoring the spec; each gates a specific task.
   - **OQ-C = 120s** (max answer recording) and **OQ-H = deferred** (coaching delivery notes) proceed on their spec defaults (owner did not override).
   - **Unblocks:** T-FE-1 (OQ-I) and T-FE-5 (OQ-J) may now proceed. CHECKPOINT-7 (API routes) already PASS, which is the dependency for the whole T-FE wave.
 - **Pre-T-FE-1 foundation:** `web/` is greenfield (no scaffold). Step 0 = scaffold Next.js + TS + Tailwind **static export** (`output: 'export'`) per the fixed stack before T-FE-1's token config lands. Node 24 + npm 11 verified present.
+
+## [CHECKPOINT-8] Frontend self-review — manager, 2026-12-22 — CONDITIONAL PASS
+All twelve T-FE tasks (PRs #8–#19) merged to `main`. Manager self-review against the §8 gate criteria (uiux-design-engineer review + human visual pass still recommended — see caveats).
+
+**Gate criteria — results:**
+- **No odds field rendered (Rule 4 / AC-14):** PASS. `grep` over `app/`+`components/` finds no odds/probability/hiring/chance in rendered output; only honest spec-endorsed disclaimers ("no hiring odds here", card footer "not a hiring prediction"). `ReportView` whitelists fields — an injected `hiring_probability` is proven unrendered by test.
+- **Consent UI = four independent switches:** PASS. `ConsentToggles` renders four `role="switch"` controls (mic/save_recording/keep_clip/publish_clip) matching the backend `ConsentScope` enum; never a blanket checkbox; mic ON-default, rest OFF.
+- **Gold only for primary action or mic ring (OQ-J):** PASS. Exactly two Gold usages in source — `SetupForm` Begin button (`bg-gold`) and `MicController` active ring (`ring-gold`). No decorative Gold. Create-Proof-Card is Cobalt per spec §8.7.
+- **prefers-reduced-motion suppresses animation:** PASS. Global `@media (prefers-reduced-motion: reduce)` in `tokens.css` freezes all animation; `ConversationStage` pulse also carries `motion-reduce:animate-none`.
+- **a11y audit / 390px:** PARTIAL (automated). `jest-axe` runs with **zero violations** in 5 suites (ConsentToggles, SetupForm, TypeAnswerPanel, ProofCardPublic, ui primitives), each rendered at 390px width. **Human visual 390px screenshots not yet captured** — recommended before formal sign-off.
+
+**Gate status:** typecheck clean · **124/124 jest tests pass** · `next build` static export OK (`/interview`, `/interview/session`, `/report`, `/proof`) · **ESLint clean** (QR data-URI `<img>` documented). Proof Card public page carries `noindex`.
+
+**Caveats / must-close before formal CHECKPOINT-8 APPROVED:**
+1. **uiux-design-engineer review + human 390px visual pass** (automated axe ≠ full design/a11y sign-off).
+2. **Six backend follow-ups** block true end-to-end (frontend built to spec contracts): `POST .../coach` route; WS `turn_id` (live re-score); WS skip-topic frame; Supabase auth/JWT wiring; per-answer clip-presence source (wires `ProofCardPicker` into `/report`); clip-storage upload endpoint (sets `proof_card.clip_ref`).
+3. `ProofCardPicker` not yet mounted on `/report` (blocked on #2 clip-presence source).
+
+**Recommendation:** CONDITIONAL PASS — the frontend is functionally complete, tested, and honors the Five Rules + §8 design constraints. Formal APPROVED awaits the uiux human pass and the backend wiring above.

@@ -112,6 +112,10 @@ export function ProofCardPicker({
         >
           {result.public_url}
         </a>
+        {/* QR is a server-generated data: URI — next/image can't optimize a
+            data URI and static export has no image optimizer, so a plain <img>
+            is correct here. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={result.qr_png_ref}
           alt="QR code linking to your Proof Card"
