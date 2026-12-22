@@ -157,6 +157,10 @@ class AnswerReport(BaseModel):
     scores: FourPartScore
     quotes: dict[str, Optional[str]]  # technical/depth/problem_solving/practical
     verdict: Optional[str] = None
+    # Whether a clip was kept for this answer. Drives Proof Card eligibility in
+    # the picker (weighted >= 3.5 AND has_clip, FR-F1). Presence only — the clip
+    # storage key is never exposed in the report.
+    has_clip: bool = False
 
 
 class SkillUpdate(BaseModel):

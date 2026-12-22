@@ -748,7 +748,8 @@ def get_report_route(
                     a.quote_problem_solving, a.quote_practical,
                     a.verdict, a.is_unknown,
                     student_t.text AS answer_text,
-                    a.prompt_version
+                    a.prompt_version,
+                    student_t.clip_ref AS clip_ref
                 FROM   interview_turn t
                 JOIN   interview_turn student_t ON (
                     student_t.session_id = t.session_id
@@ -775,6 +776,7 @@ def get_report_route(
             qt, qd, qps, qpr,
             verdict, is_unknown,
             answer_text, pv,
+            clip_ref,
         ) = row
 
         answer_entry = AnswerReport(
@@ -795,6 +797,7 @@ def get_report_route(
                 "practical": qpr,
             },
             verdict=verdict,
+            has_clip=clip_ref is not None,
         )
         answers.append(answer_entry)
 
