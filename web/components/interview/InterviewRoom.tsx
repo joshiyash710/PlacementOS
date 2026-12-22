@@ -5,6 +5,7 @@ import { connectLive, type LiveClient } from "@/lib/liveClient";
 import { useSessionStore } from "@/stores/sessionStore";
 import type { SttResult } from "@/lib/stt";
 import { submitCorrection } from "@/lib/rescore";
+import { createTtsPlayer, type TtsPlayer } from "@/lib/tts";
 import { ConversationStage } from "./ConversationStage";
 import { LiveTranscript } from "./LiveTranscript";
 import { MicController } from "./MicController";
@@ -54,8 +55,11 @@ export function InterviewRoom({
   connect = connectLive,
 }: InterviewRoomProps) {
   const clientRef = useRef<LiveClient | null>(null);
+  const ttsRef = useRef<TtsPlayer | null>(null);
   const [typing, setTyping] = useState(false);
   const [micBlocked, setMicBlocked] = useState(false);
+  const [aiSpeaking, setAiSpeaking] = useState(false);
+  const [thinking, setThinking] = useState(false);
 
   const status = useSessionStore((s) => s.status);
   const caption = useSessionStore((s) => s.caption);
@@ -68,6 +72,8 @@ export function InterviewRoom({
   useEffect(() => {
     const store = useSessionStore.getState();
     store.reset();
+    const tts = createTtsPlayer({ onSpeakingChange: setAiSpeaking });
+    ttsRef.current = tts;
     const client = connect(
       sessionId,
       {
@@ -81,6 +87,8 @@ export function InterviewRoom({
           const s = useSessionStore.getState();
           switch (frame.type) {
             case "delta":
+              setThinking(false); // the interviewer has started replying
+              tts.push(frame.text);
               s.appendDelta(frame.text);
               break;
             case "source":
@@ -90,6 +98,7 @@ export function InterviewRoom({
               s.setLevel(frame.value);
               break;
             case "done":
+              tts.end();
               s.finishTurn(frame.closing_text);
               break;
           }
@@ -98,7 +107,10 @@ export function InterviewRoom({
       { authToken },
     );
     clientRef.current = client;
-    return () => client.close();
+    return () => {
+      tts.cancel();
+      client.close();
+    };
     // Reconnect only when the session changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
@@ -113,6 +125,13 @@ export function InterviewRoom({
     }
     store.addTranscriptEntry({ speaker: "student", text, score: null });
     store.resetCaption();
+    setThinking(true); // waiting for the interviewer's next line
+  }
+
+  /** Skip the current question (FR-B7): stop waiting and cancel any filler. */
+  function handleSkip() {
+    ttsRef.current?.cancel();
+    setThinking(false);
   }
 
   function handleSpokenAnswer(result: SttResult) {
@@ -175,7 +194,14 @@ export function InterviewRoom({
       </header>
 
       <main className="flex flex-1 flex-col gap-4 px-3 py-4">
-        <ConversationStage caption={caption} level={level} sourcePath={sourcePath} />
+        <ConversationStage
+          caption={caption}
+          level={level}
+          sourcePath={sourcePath}
+          thinking={thinking}
+          speakFiller={() => ttsRef.current?.speakFiller()}
+          onSkip={handleSkip}
+        />
         <LiveTranscript entries={transcript} onRescore={handleRescore} />
         {closingText ? (
           <p className="text-sm text-text-muted">{closingText}</p>
@@ -192,6 +218,8 @@ export function InterviewRoom({
             sessionId={sessionId}
             authToken={authToken}
             paused={typing}
+            aiSpeaking={aiSpeaking}
+            cancelSpeech={() => ttsRef.current?.cancel()}
             onAnswer={handleSpokenAnswer}
             onMicBlocked={() => {
               setMicBlocked(true);
