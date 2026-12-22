@@ -256,6 +256,40 @@ class TestWsLiveFirstQuestion(unittest.TestCase):
 class TestWsLiveRoundTrip(unittest.TestCase):
     """Connect → receive first question → send turn-complete → receive done frame."""
 
+    def test_skip_advances_with_empty_answer_and_acks(self):
+        """A skip frame (FR-B7) advances with an empty (silent) answer — no
+        fabricated score — and the server acks with a 'skipped' frame
+        (backend follow-up 3)."""
+        first_turn = _fake_live_turn(question="Describe your CI setup.", turn_index=0)
+        next_turn = _fake_live_turn(question="Next topic?", turn_index=1, done=False)
+
+        captured: list[dict] = []
+
+        def _capture_handle(session_id, user_id, *, answer_text, turn_index, **kwargs):
+            captured.append({"answer_text": answer_text, "turn_index": turn_index})
+            return next_turn
+
+        with patch("api.routes.ws_live._verify_token", return_value=USER_A):
+            with patch("api.routes.ws_live.start_live_interview", return_value=first_turn):
+                with patch("api.routes.ws_live.handle_live_turn", side_effect=_capture_handle):
+                    client = _make_client()
+                    acked = False
+                    try:
+                        with client.websocket_connect(_ws_url()) as ws:
+                            for _ in range(3):  # drain first question frames
+                                json.loads(ws.receive_text())
+                            ws.send_text(json.dumps({"type": "skip"}))
+                            for _ in range(6):
+                                msg = json.loads(ws.receive_text())
+                                if msg.get("type") == "skipped":
+                                    acked = True
+                                    break
+                    except Exception:
+                        pass
+        self.assertTrue(acked, "expected a 'skipped' ack frame")
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]["answer_text"], "", "skip must advance with an empty answer")
+
     def test_turn_complete_then_done(self):
         first_turn = _fake_live_turn(question="Describe your CI setup.", turn_index=0)
         done_turn = _fake_live_turn(
