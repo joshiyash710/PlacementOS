@@ -257,9 +257,13 @@ async def live_interview_ws(
                 await websocket.send_json({"type": "barge-in-ack"})
                 continue
 
-            # -- answer frames (turn-complete or typed-answer) -----------------
-            if frame_type in ("turn-complete", "typed-answer"):
-                answer_text = frame.get("text", "").strip()
+            # -- answer frames (turn-complete / typed-answer) or skip ----------
+            # A skip (FR-B7) advances with an EMPTY answer: the turn is silent,
+            # so no score is fabricated (Rule 1) and the topic is left
+            # not-completed, then the next question is asked.
+            if frame_type in ("turn-complete", "typed-answer", "skip"):
+                is_skip = frame_type == "skip"
+                answer_text = "" if is_skip else frame.get("text", "").strip()
 
                 try:
                     next_turn = handle_live_turn(
@@ -290,6 +294,10 @@ async def live_interview_ws(
                     continue
 
                 current_turn_index = next_turn.turn_index + 1
+
+                # Acknowledge a skip so the client can clear its "skip" UI.
+                if is_skip:
+                    await websocket.send_json({"type": "skipped"})
 
                 if next_turn.done:
                     # Interview finished — send closing and done frame.
