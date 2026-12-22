@@ -291,6 +291,14 @@ async def live_interview_ws(
 
                 current_turn_index = next_turn.turn_index + 1
 
+                # Tell the client the real turn id that was saved, so it can
+                # attach it to the transcript entry (enables inline re-score).
+                student_turn_id = getattr(next_turn, "student_turn_id", None)
+                if student_turn_id:
+                    await websocket.send_json(
+                        {"type": "turn-saved", "turn_id": student_turn_id}
+                    )
+
                 if next_turn.done:
                     # Interview finished — send closing and done frame.
                     await websocket.send_json(

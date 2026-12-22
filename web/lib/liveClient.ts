@@ -9,6 +9,7 @@ export type ServerFrame =
   | { type: "delta"; text: string }
   | { type: "source"; path: string }
   | { type: "level"; value: number }
+  | { type: "turn-saved"; turn_id: string }
   | { type: "done"; closing_text: string | null; done: true }
   | { type: "barge-in-ack" };
 

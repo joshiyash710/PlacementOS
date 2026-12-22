@@ -80,6 +80,25 @@ describe("InterviewRoom (T-FE-4, spec §8.2)", () => {
     expect(transcript).toHaveTextContent("A RAG service");
   });
 
+  it("attaches a turn-saved id to the student turn (enables re-score)", async () => {
+    const user = userEvent.setup();
+    const { connect, ref } = makeConnect();
+    render(<InterviewRoom sessionId="s1" connect={connect as never} />);
+
+    act(() => ref.handlers!.onFrame({ type: "delta", text: "What did you build?" }));
+    await user.click(screen.getByRole("button", { name: "Type my answer" }));
+    await user.type(screen.getByLabelText(/type your answer/i), "A RAG service");
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+
+    // No Edit control yet (no server turn id).
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+
+    act(() => ref.handlers!.onFrame({ type: "turn-saved", turn_id: "t-123" }));
+
+    // Now the student turn is editable.
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  });
+
   it("closes the socket and calls onEnd when End is pressed", async () => {
     const user = userEvent.setup();
     const { connect, close } = makeConnect();

@@ -97,6 +97,15 @@ export function InterviewRoom({
             case "level":
               s.setLevel(frame.value);
               break;
+            case "turn-saved": {
+              // Attach the real turn id to the most recent student turn so it
+              // becomes editable / re-scorable (T-FE-7).
+              const last = [...s.transcript]
+                .reverse()
+                .find((e) => e.speaker === "student" && !e.turnId);
+              if (last) s.updateTranscriptEntry(last.id, { turnId: frame.turn_id });
+              break;
+            }
             case "done":
               tts.end();
               s.finishTurn(frame.closing_text);
