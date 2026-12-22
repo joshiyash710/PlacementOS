@@ -18,3 +18,5 @@ export { TypeAnswerPanel } from "./TypeAnswerPanel";
 export type { TypeAnswerPanelProps } from "./TypeAnswerPanel";
 export { ReportView } from "./ReportView";
 export type { ReportViewProps } from "./ReportView";
+export { CoachingSheet } from "./CoachingSheet";
+export type { CoachingSheetProps } from "./CoachingSheet";
