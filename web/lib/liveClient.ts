@@ -16,7 +16,8 @@ export type ServerFrame =
 export type ClientFrame =
   | { type: "turn-complete"; text: string }
   | { type: "typed-answer"; text: string }
-  | { type: "barge-in" };
+  | { type: "barge-in" }
+  | { type: "skip" };
 
 export interface LiveHandlers {
   onFrame: (frame: ServerFrame) => void;

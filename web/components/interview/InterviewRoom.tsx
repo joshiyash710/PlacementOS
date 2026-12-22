@@ -137,8 +137,10 @@ export function InterviewRoom({
     setThinking(true); // waiting for the interviewer's next line
   }
 
-  /** Skip the current question (FR-B7): stop waiting and cancel any filler. */
+  /** Skip the current question (FR-B7): tell the server to advance (topic left
+   *  not-completed, no fabricated score), cancel any filler, stop waiting. */
   function handleSkip() {
+    clientRef.current?.send({ type: "skip" });
     ttsRef.current?.cancel();
     setThinking(false);
   }

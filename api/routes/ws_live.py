@@ -257,9 +257,13 @@ async def live_interview_ws(
                 await websocket.send_json({"type": "barge-in-ack"})
                 continue
 
-            # -- answer frames (turn-complete or typed-answer) -----------------
-            if frame_type in ("turn-complete", "typed-answer"):
-                answer_text = frame.get("text", "").strip()
+            # -- answer frames (turn-complete / typed-answer) or skip ----------
+            # A skip (FR-B7) advances with an EMPTY answer: the turn is silent,
+            # so no score is fabricated (Rule 1) and the topic is left
+            # not-completed, then the next question is asked.
+            if frame_type in ("turn-complete", "typed-answer", "skip"):
+                is_skip = frame_type == "skip"
+                answer_text = "" if is_skip else frame.get("text", "").strip()
 
                 try:
                     next_turn = handle_live_turn(
@@ -291,13 +295,17 @@ async def live_interview_ws(
 
                 current_turn_index = next_turn.turn_index + 1
 
-                # Tell the client the real turn id that was saved, so it can
-                # attach it to the transcript entry (enables inline re-score).
-                student_turn_id = getattr(next_turn, "student_turn_id", None)
-                if student_turn_id:
-                    await websocket.send_json(
-                        {"type": "turn-saved", "turn_id": student_turn_id}
-                    )
+                if is_skip:
+                    # Acknowledge a skip so the client can clear its "skip" UI.
+                    await websocket.send_json({"type": "skipped"})
+                else:
+                    # For a real answer, tell the client the saved turn id so it
+                    # can attach it to the transcript entry (enables re-score).
+                    student_turn_id = getattr(next_turn, "student_turn_id", None)
+                    if student_turn_id:
+                        await websocket.send_json(
+                            {"type": "turn-saved", "turn_id": student_turn_id}
+                        )
 
                 if next_turn.done:
                     # Interview finished — send closing and done frame.

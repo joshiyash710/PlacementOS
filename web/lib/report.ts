@@ -15,6 +15,8 @@ export interface AnswerReport {
   /** Supporting quote per dimension; null when that dimension was not scorable. */
   quotes: Record<string, string | null>;
   verdict?: string | null;
+  /** Whether a clip was kept — gates Proof Card eligibility (FR-F1). */
+  has_clip?: boolean;
 }
 
 export interface SkillUpdate {
