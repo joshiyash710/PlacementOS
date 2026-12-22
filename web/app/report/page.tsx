@@ -1,0 +1,89 @@
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { fetchReport, type InterviewReport } from "@/lib/report";
+import { ReportView } from "@/components/interview/ReportView";
+import { ErrorCard, Spinner } from "@/components/ui";
+
+/**
+ * Report page (`/report?id=…`, spec §8.4). Polls while the server is still
+ * scoring (202) and shows a calm "being prepared" pulse — not a fake progress
+ * bar. Static export has no dynamic routes, so the id is a query param.
+ */
+type Phase = "loading" | "preparing" | "ready" | "error";
+
+function ReportInner() {
+  const router = useRouter();
+  const sessionId = useSearchParams().get("id");
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [report, setReport] = useState<InterviewReport | null>(null);
+
+  const load = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const result = await fetchReport(sessionId);
+      if (result.status === "ready") {
+        setReport(result.report);
+        setPhase("ready");
+      } else {
+        setPhase("preparing");
+      }
+    } catch {
+      setPhase("error");
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Poll gently while the report is still being prepared.
+  useEffect(() => {
+    if (phase !== "preparing") return;
+    const timer = setTimeout(() => void load(), 2500);
+    return () => clearTimeout(timer);
+  }, [phase, load]);
+
+  if (!sessionId) {
+    return (
+      <ErrorCard
+        title="Missing report"
+        message="This link is missing a session id."
+        onRetry={() => router.push("/interview")}
+        retryLabel="Back to setup"
+      />
+    );
+  }
+
+  if (phase === "error") {
+    return (
+      <ErrorCard
+        title="Scoring did not complete"
+        message="You can still view your transcript. Try scoring again in a moment."
+        source="Source: judge model"
+        onRetry={() => {
+          setPhase("loading");
+          void load();
+        }}
+        retryLabel="Try scoring again"
+      />
+    );
+  }
+
+  if (phase === "ready" && report) {
+    return <ReportView report={report} />;
+  }
+
+  return <Spinner label="Your report is being prepared…" />;
+}
+
+export default function ReportPage() {
+  return (
+    <main className="mx-auto max-w-2xl px-4 py-8">
+      <Suspense fallback={<Spinner label="Loading…" />}>
+        <ReportInner />
+      </Suspense>
+    </main>
+  );
+}
