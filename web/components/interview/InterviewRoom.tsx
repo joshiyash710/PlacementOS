@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { connectLive, type LiveClient } from "@/lib/liveClient";
 import { useSessionStore } from "@/stores/sessionStore";
+import type { SttResult } from "@/lib/stt";
 import { ConversationStage } from "./ConversationStage";
 import { LiveTranscript } from "./LiveTranscript";
+import { MicController } from "./MicController";
 
 /**
  * T-FE-4 — the live interview room orchestrator (spec §8.2).
@@ -52,7 +54,6 @@ export function InterviewRoom({
   const clientRef = useRef<LiveClient | null>(null);
   const [typing, setTyping] = useState(false);
   const [answer, setAnswer] = useState("");
-  const [micOn, setMicOn] = useState(false);
 
   const status = useSessionStore((s) => s.status);
   const caption = useSessionStore((s) => s.caption);
@@ -100,17 +101,25 @@ export function InterviewRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
-  function submitTypedAnswer() {
-    const text = answer.trim();
+  /** Record a completed answer turn (shared by the mic and typed paths). */
+  function recordAnswer(text: string, frame: "turn-complete" | "typed-answer") {
     if (!text) return;
     const store = useSessionStore.getState();
-    clientRef.current?.send({ type: "typed-answer", text });
+    clientRef.current?.send({ type: frame, text });
     if (store.caption) {
       store.addTranscriptEntry({ speaker: "ai", text: store.caption, score: null });
     }
     store.addTranscriptEntry({ speaker: "student", text, score: null });
     store.resetCaption();
+  }
+
+  function submitTypedAnswer() {
+    recordAnswer(answer.trim(), "typed-answer");
     setAnswer("");
+  }
+
+  function handleSpokenAnswer(result: SttResult) {
+    recordAnswer(result.text.trim(), "turn-complete");
   }
 
   const statusText =
@@ -120,9 +129,7 @@ export function InterviewRoom({
         ? "Connection lost. Trying to reconnect…"
         : status === "done"
           ? "Interview complete."
-          : micOn
-            ? "Listening…"
-            : "Tap the mic to answer, or type your answer.";
+          : "Answer by voice or type your answer.";
 
   return (
     <div className="mx-auto flex min-h-screen max-w-2xl flex-col">
@@ -169,19 +176,13 @@ export function InterviewRoom({
           {statusText}
         </p>
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setMicOn((v) => !v)}
-            aria-pressed={micOn}
-            aria-label={
-              micOn ? "Stop answering" : "Answer with your microphone"
-            }
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-cobalt text-white ${
-              micOn ? "ring-2 ring-gold" : ""
-            }`}
-          >
-            <span aria-hidden="true">●</span>
-          </button>
+          <MicController
+            sessionId={sessionId}
+            authToken={authToken}
+            onAnswer={handleSpokenAnswer}
+            onMicBlocked={() => setTyping(true)}
+            onBargeIn={() => clientRef.current?.send({ type: "barge-in" })}
+          />
           <button
             type="button"
             onClick={() => setTyping((v) => !v)}
