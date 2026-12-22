@@ -14,6 +14,10 @@ export interface TranscriptEntry {
   text: string;
   /** Per-answer aggregate score; null = pending/not yet scored (never invented). */
   score: number | null;
+  /** Server turn id — required to edit/re-score; absent for live WS turns. */
+  turnId?: string | null;
+  /** Judge prompt version behind the latest score (Rule 2 — show the source). */
+  promptVersion?: string | null;
 }
 
 interface SessionState {
@@ -36,6 +40,8 @@ interface SessionState {
   setRemaining: (n: number) => void;
   setConsents: (consents: ConsentState) => void;
   addTranscriptEntry: (entry: Omit<TranscriptEntry, "id">) => void;
+  /** Patch an existing entry (e.g. after a re-score returns server scores). */
+  updateTranscriptEntry: (id: string, patch: Partial<Omit<TranscriptEntry, "id">>) => void;
   /** Handle a `done` frame: flush the caption, record the closing, end. */
   finishTurn: (closingText: string | null) => void;
   reset: () => void;
@@ -51,6 +57,7 @@ const INITIAL: Omit<
   | "setRemaining"
   | "setConsents"
   | "addTranscriptEntry"
+  | "updateTranscriptEntry"
   | "finishTurn"
   | "reset"
 > = {
@@ -83,6 +90,10 @@ export const useSessionStore = create<SessionState>((set) => ({
   setConsents: (consents) => set({ consents }),
   addTranscriptEntry: (entry) =>
     set((s) => ({ transcript: [...s.transcript, { ...entry, id: nextId() }] })),
+  updateTranscriptEntry: (id, patch) =>
+    set((s) => ({
+      transcript: s.transcript.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+    })),
   finishTurn: (closingText) =>
     set((s) => ({
       status: "done",

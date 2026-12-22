@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { connectLive, type LiveClient } from "@/lib/liveClient";
 import { useSessionStore } from "@/stores/sessionStore";
 import type { SttResult } from "@/lib/stt";
+import { submitCorrection } from "@/lib/rescore";
 import { ConversationStage } from "./ConversationStage";
 import { LiveTranscript } from "./LiveTranscript";
 import { MicController } from "./MicController";
@@ -118,6 +119,21 @@ export function InterviewRoom({
     recordAnswer(result.text.trim(), "turn-complete");
   }
 
+  /** Persist a transcript correction and swap in the server's re-score. */
+  async function handleRescore(turnId: string, correctedText: string) {
+    const store = useSessionStore.getState();
+    const entry = store.transcript.find((e) => e.turnId === turnId);
+    // Optimistically show the corrected text; the score comes from the server.
+    if (entry) store.updateTranscriptEntry(entry.id, { text: correctedText, score: null });
+    const result = await submitCorrection(sessionId, turnId, correctedText, { authToken });
+    if (entry) {
+      store.updateTranscriptEntry(entry.id, {
+        score: result.scores.weighted,
+        promptVersion: result.prompt_version,
+      });
+    }
+  }
+
   const statusText =
     status === "connecting"
       ? "Connecting…"
@@ -160,7 +176,7 @@ export function InterviewRoom({
 
       <main className="flex flex-1 flex-col gap-4 px-3 py-4">
         <ConversationStage caption={caption} level={level} sourcePath={sourcePath} />
-        <LiveTranscript entries={transcript} />
+        <LiveTranscript entries={transcript} onRescore={handleRescore} />
         {closingText ? (
           <p className="text-sm text-text-muted">{closingText}</p>
         ) : null}
