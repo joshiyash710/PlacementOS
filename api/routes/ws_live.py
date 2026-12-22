@@ -295,9 +295,17 @@ async def live_interview_ws(
 
                 current_turn_index = next_turn.turn_index + 1
 
-                # Acknowledge a skip so the client can clear its "skip" UI.
                 if is_skip:
+                    # Acknowledge a skip so the client can clear its "skip" UI.
                     await websocket.send_json({"type": "skipped"})
+                else:
+                    # For a real answer, tell the client the saved turn id so it
+                    # can attach it to the transcript entry (enables re-score).
+                    student_turn_id = getattr(next_turn, "student_turn_id", None)
+                    if student_turn_id:
+                        await websocket.send_json(
+                            {"type": "turn-saved", "turn_id": student_turn_id}
+                        )
 
                 if next_turn.done:
                     # Interview finished — send closing and done frame.

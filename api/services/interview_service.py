@@ -952,6 +952,10 @@ def handle_live_turn(
         level=level,
     )
 
+    # Surface the real student turn UUID on the result so the WS route can tell
+    # the client which turn was saved (enables inline transcript re-score).
+    live_turn.student_turn_id = real_turn_uuid
+
     if live_turn.score is not None:
         # Import lazily (same pattern as main.py) to avoid circular at module load.
         from api.services.judge_service import persist_answer_score  # noqa: PLC0415

@@ -640,6 +640,10 @@ class LiveTurn:
     score: dict[str, Any] | None  # compute_turn_score dict (None for silent turn)
     closing_text: str | None  # closing line (set only on the final step)
     done: bool  # True once the arc has run through close → END
+    # Real interview_turn UUID for the student turn just persisted; set by
+    # interview_service.handle_live_turn (None until then). Surfaced over the WS
+    # so the client can attach it to the transcript entry for later re-score.
+    student_turn_id: str | None = None
 
 
 def _live_graph() -> Any:

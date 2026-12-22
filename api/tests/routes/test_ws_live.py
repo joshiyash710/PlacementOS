@@ -256,9 +256,36 @@ class TestWsLiveFirstQuestion(unittest.TestCase):
 class TestWsLiveRoundTrip(unittest.TestCase):
     """Connect → receive first question → send turn-complete → receive done frame."""
 
+    def test_turn_saved_frame_carries_real_turn_id(self):
+        """After a turn persists, the server sends turn-saved with the real id
+        so the client can enable inline re-score (backend follow-up 2)."""
+        first_turn = _fake_live_turn(question="Describe your CI setup.", turn_index=0)
+        next_turn = _fake_live_turn(question="And testing?", turn_index=1, done=False)
+        next_turn.student_turn_id = "real-uuid-abc"
+
+        with patch("api.routes.ws_live._verify_token", return_value=USER_A):
+            with patch("api.routes.ws_live.start_live_interview", return_value=first_turn):
+                with patch("api.routes.ws_live.handle_live_turn", return_value=next_turn):
+                    client = _make_client()
+                    saved = None
+                    try:
+                        with client.websocket_connect(_ws_url()) as ws:
+                            for _ in range(3):  # drain first question frames
+                                json.loads(ws.receive_text())
+                            ws.send_text(json.dumps({"type": "turn-complete", "text": "CI."}))
+                            for _ in range(6):  # look for the turn-saved frame
+                                msg = json.loads(ws.receive_text())
+                                if msg.get("type") == "turn-saved":
+                                    saved = msg
+                                    break
+                    except Exception:
+                        pass
+        self.assertIsNotNone(saved, "expected a turn-saved frame after the turn")
+        self.assertEqual(saved["turn_id"], "real-uuid-abc")
+
     def test_skip_advances_with_empty_answer_and_acks(self):
-        """A skip frame (FR-B7) advances with an empty (silent) answer — no
-        fabricated score — and the server acks with a 'skipped' frame
+        """A skip frame (FR-B7) advances with an empty (silent) answer -- no
+        fabricated score -- and the server acks with a 'skipped' frame
         (backend follow-up 3)."""
         first_turn = _fake_live_turn(question="Describe your CI setup.", turn_index=0)
         next_turn = _fake_live_turn(question="Next topic?", turn_index=1, done=False)
@@ -485,12 +512,15 @@ class TestWsLiveP1Fix(unittest.TestCase):
             # Patch the lazy import of persist_answer_score inside handle_live_turn.
             patch("api.services.judge_service.persist_answer_score", side_effect=_fake_persist_answer_score),
         ):
-            interview_service.handle_live_turn(
+            result = interview_service.handle_live_turn(
                 SESSION_ID,
                 USER_A,
                 answer_text="I used FAISS for fast approximate nearest-neighbour search.",
                 turn_index=0,
             )
+
+        # 0. The returned LiveTurn carries the real student turn UUID (follow-up 2).
+        self.assertEqual(result.student_turn_id, REAL_TURN_UUID)
 
         # 1. persist_student_turn was called.
         self.assertEqual(len(persist_turn_calls), 1, "persist_student_turn must be called once")
