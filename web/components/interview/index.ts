@@ -10,3 +10,5 @@ export { LiveTranscript } from "./LiveTranscript";
 export type { LiveTranscriptProps } from "./LiveTranscript";
 export { InterviewRoom } from "./InterviewRoom";
 export type { InterviewRoomProps } from "./InterviewRoom";
+export { MicController } from "./MicController";
+export type { MicControllerProps } from "./MicController";
