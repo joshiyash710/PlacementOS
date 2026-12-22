@@ -77,6 +77,30 @@ describe("MicController (T-FE-5, AC-9)", () => {
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
+  it("pauses silence auto-advance while the type panel is active (FR-C6)", async () => {
+    const user = userEvent.setup();
+    const { engine, emit } = fakeEngine();
+    const uploadFn = jest.fn();
+    const onAnswer = jest.fn();
+
+    render(
+      <MicController
+        sessionId="s1"
+        paused
+        onAnswer={onAnswer}
+        onMicBlocked={() => {}}
+        createEngine={() => engine}
+        uploadFn={uploadFn as never}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /microphone/i }));
+    await speakRealAnswer(emit);
+
+    // Real speech ended, but typing is active → no auto-upload.
+    expect(uploadFn).not.toHaveBeenCalled();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
   it("barges in — cancels TTS on speech onset while the AI is speaking", async () => {
     const user = userEvent.setup();
     const { engine, emit } = fakeEngine();

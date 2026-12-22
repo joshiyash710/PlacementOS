@@ -19,6 +19,8 @@ export interface MicControllerProps {
   sessionId: string;
   /** True while the interviewer's TTS is speaking — enables barge-in. */
   aiSpeaking?: boolean;
+  /** When true (type panel active), silence does not auto-end the turn. */
+  paused?: boolean;
   vocab?: string[];
   authToken?: string | null;
   maxAnswerMs?: number;
@@ -36,6 +38,7 @@ type MicState = "idle" | "listening" | "uploading";
 export function MicController({
   sessionId,
   aiSpeaking = false,
+  paused = false,
   vocab = [],
   authToken = null,
   maxAnswerMs = 120_000,
@@ -52,6 +55,8 @@ export function MicController({
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiSpeakingRef = useRef(aiSpeaking);
   aiSpeakingRef.current = aiSpeaking;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   function clearMaxTimer() {
     if (maxTimerRef.current) {
@@ -88,7 +93,8 @@ export function MicController({
         onBargeIn?.();
       }
     } else if (event.type === "speech-end" && event.realSpeech) {
-      void finalize();
+      // Silence auto-advance is paused while the student is typing (FR-C6).
+      if (!pausedRef.current) void finalize();
     }
     // speech-end with realSpeech === false → near-silence; never uploaded.
   }

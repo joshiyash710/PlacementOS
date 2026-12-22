@@ -7,6 +7,7 @@ import type { SttResult } from "@/lib/stt";
 import { ConversationStage } from "./ConversationStage";
 import { LiveTranscript } from "./LiveTranscript";
 import { MicController } from "./MicController";
+import { TypeAnswerPanel } from "./TypeAnswerPanel";
 
 /**
  * T-FE-4 — the live interview room orchestrator (spec §8.2).
@@ -53,7 +54,7 @@ export function InterviewRoom({
 }: InterviewRoomProps) {
   const clientRef = useRef<LiveClient | null>(null);
   const [typing, setTyping] = useState(false);
-  const [answer, setAnswer] = useState("");
+  const [micBlocked, setMicBlocked] = useState(false);
 
   const status = useSessionStore((s) => s.status);
   const caption = useSessionStore((s) => s.caption);
@@ -111,11 +112,6 @@ export function InterviewRoom({
     }
     store.addTranscriptEntry({ speaker: "student", text, score: null });
     store.resetCaption();
-  }
-
-  function submitTypedAnswer() {
-    recordAnswer(answer.trim(), "typed-answer");
-    setAnswer("");
   }
 
   function handleSpokenAnswer(result: SttResult) {
@@ -179,8 +175,12 @@ export function InterviewRoom({
           <MicController
             sessionId={sessionId}
             authToken={authToken}
+            paused={typing}
             onAnswer={handleSpokenAnswer}
-            onMicBlocked={() => setTyping(true)}
+            onMicBlocked={() => {
+              setMicBlocked(true);
+              setTyping(true);
+            }}
             onBargeIn={() => clientRef.current?.send({ type: "barge-in" })}
           />
           <button
@@ -196,27 +196,10 @@ export function InterviewRoom({
         </div>
 
         {typing ? (
-          <div className="flex flex-col gap-2">
-            <label htmlFor="type-answer" className="sr-only">
-              Type your answer
-            </label>
-            <textarea
-              id="type-answer"
-              value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
-              rows={3}
-              placeholder="Type your answer…"
-              className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
-            />
-            <button
-              type="button"
-              onClick={submitTypedAnswer}
-              disabled={answer.trim() === ""}
-              className="self-start rounded bg-cobalt px-4 py-2 text-sm text-white disabled:opacity-45"
-            >
-              Send answer
-            </button>
-          </div>
+          <TypeAnswerPanel
+            prominent={micBlocked}
+            onSubmit={(text) => recordAnswer(text, "typed-answer")}
+          />
         ) : null}
       </footer>
     </div>

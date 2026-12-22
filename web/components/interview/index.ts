@@ -12,3 +12,5 @@ export { InterviewRoom } from "./InterviewRoom";
 export type { InterviewRoomProps } from "./InterviewRoom";
 export { MicController } from "./MicController";
 export type { MicControllerProps } from "./MicController";
+export { TypeAnswerPanel } from "./TypeAnswerPanel";
+export type { TypeAnswerPanelProps } from "./TypeAnswerPanel";
