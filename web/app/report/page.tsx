@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { fetchReport, type InterviewReport } from "@/lib/report";
 import { ReportView } from "@/components/interview/ReportView";
+import { CoachingSheet } from "@/components/interview/CoachingSheet";
 import { ErrorCard, Spinner } from "@/components/ui";
 
 /**
@@ -72,7 +73,12 @@ function ReportInner() {
   }
 
   if (phase === "ready" && report) {
-    return <ReportView report={report} />;
+    return (
+      <div className="flex flex-col gap-8">
+        <ReportView report={report} />
+        <CoachingSheet sessionId={sessionId} />
+      </div>
+    );
   }
 
   return <Spinner label="Your report is being prepared…" />;
