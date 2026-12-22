@@ -20,3 +20,5 @@ export { ReportView } from "./ReportView";
 export type { ReportViewProps } from "./ReportView";
 export { CoachingSheet } from "./CoachingSheet";
 export type { CoachingSheetProps } from "./CoachingSheet";
+export { ProofCardPicker } from "./ProofCardPicker";
+export type { ProofCardPickerProps } from "./ProofCardPicker";
