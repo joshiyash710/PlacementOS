@@ -38,6 +38,7 @@ string is NEVER passed to ``judge_service.score_turn`` from this layer.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from typing import Optional
@@ -861,3 +862,114 @@ def resume_interview_route(
         exchange_tail=result.get("exchange_tail", []),
     )
     return JSONResponse(status_code=200, content=response.model_dump())
+
+
+# ---------------------------------------------------------------------------
+# Coaching — POST /api/interviews/{id}/coach  (spec §11.9, FR-G1..G4)  [NEW]
+# ---------------------------------------------------------------------------
+
+
+def _load_coach_qa_pairs(session_id: str, user_id: str) -> list[tuple[str, str]]:
+    """All (question, answer) pairs for the batched coach call (FR-G1).
+
+    Pairs each interviewer turn with the student turn that immediately follows
+    it (same JOIN shape the report uses). Read owner-only via RLS.
+    """
+    with rls_session(user_id) as cur:
+        cur.execute(
+            """
+            SELECT q.text, a.text
+            FROM   interview_turn q
+            JOIN   interview_turn a ON (
+                a.session_id = q.session_id
+                AND a.role = 'student'
+                AND a.turn_index = q.turn_index + 1
+            )
+            WHERE  q.session_id = %s
+              AND  q.user_id    = %s
+              AND  q.role       = 'interviewer'
+            ORDER  BY q.turn_index
+            """,
+            (session_id, user_id),
+        )
+        rows = cur.fetchall()
+    return [(q or "", a or "") for q, a in rows]
+
+
+def _load_coach_dossier(session_id: str, user_id: str) -> str:
+    """Grounded background string for the self-intro (FR-G2).
+
+    Built from the most recent scan for this session. Capped so the batched
+    coach prompt stays within budget. Empty string when no scan exists
+    (paste-only edge) — the prompt handles a thin dossier gracefully.
+    """
+    with rls_session(user_id) as cur:
+        cur.execute(
+            """
+            SELECT raw_json
+            FROM   interview_scan
+            WHERE  session_id = %s
+              AND  user_id    = %s
+            ORDER  BY created_at DESC
+            LIMIT  1
+            """,
+            (session_id, user_id),
+        )
+        row = cur.fetchone()
+    if not row or row[0] is None:
+        return ""
+    raw = row[0]
+    text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+    return text[:4000]
+
+
+@router.post("/{session_id}/coach", status_code=200)
+def generate_coaching_route(
+    session_id: str,
+    user_id: CurrentUser,
+) -> JSONResponse:
+    """Generate (or return) the student's PRIVATE coaching sheet (spec §11.9).
+
+    One batched LLM call over all (question, answer) pairs (FR-G1). Idempotent:
+    if a sheet already exists it is returned without a new LLM call (free-tier
+    friendly). PRIVATE — never joined into any public projection (FR-G3); the
+    response shape (introduction + per-question coaching) carries no odds field
+    (Rule 4).
+
+    Status codes:
+      200 — CoachResponse{introduction, coaching:[...]}.
+      403 — wrong-user.
+    """
+    from api.services.coach_service import (  # noqa: PLC0415
+        generate_coaching,
+        get_coaching_sheet,
+    )
+
+    # Ownership (RLS + explicit 403).
+    _get_session_row(session_id, user_id)
+
+    # Return an already-generated sheet rather than re-spending an LLM call.
+    existing = get_coaching_sheet(session_id, user_id)
+    if existing is not None:
+        return JSONResponse(status_code=200, content=existing.model_dump(mode="json"))
+
+    qa_pairs = _load_coach_qa_pairs(session_id, user_id)
+    dossier = _load_coach_dossier(session_id, user_id)
+
+    # Config-driven provider (Constitution §3.3); None falls through to the
+    # service which surfaces a provider error if it is genuinely unavailable.
+    try:
+        from api.ai.providers.groq_provider import GroqLLMProvider  # noqa: PLC0415
+
+        llm = GroqLLMProvider()
+    except Exception:
+        llm = None  # type: ignore[assignment]
+
+    sheet = generate_coaching(
+        session_id,
+        user_id,
+        llm=llm,
+        qa_pairs=qa_pairs,
+        dossier=dossier,
+    )
+    return JSONResponse(status_code=200, content=sheet.model_dump(mode="json"))
