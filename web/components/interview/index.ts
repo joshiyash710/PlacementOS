@@ -16,3 +16,5 @@ export { MicController } from "./MicController";
 export type { MicControllerProps } from "./MicController";
 export { TypeAnswerPanel } from "./TypeAnswerPanel";
 export type { TypeAnswerPanelProps } from "./TypeAnswerPanel";
+export { ReportView } from "./ReportView";
+export type { ReportViewProps } from "./ReportView";
