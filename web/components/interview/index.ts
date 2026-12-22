@@ -8,6 +8,8 @@ export { ConversationStage } from "./ConversationStage";
 export type { ConversationStageProps } from "./ConversationStage";
 export { LiveTranscript } from "./LiveTranscript";
 export type { LiveTranscriptProps } from "./LiveTranscript";
+export { TranscriptEntry } from "./TranscriptEntry";
+export type { TranscriptEntryProps } from "./TranscriptEntry";
 export { InterviewRoom } from "./InterviewRoom";
 export type { InterviewRoomProps } from "./InterviewRoom";
 export { MicController } from "./MicController";

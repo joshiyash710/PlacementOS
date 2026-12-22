@@ -42,6 +42,15 @@ describe("sessionStore (T-FE-4)", () => {
     expect(t.map((e) => e.speaker)).toEqual(["ai", "student"]);
   });
 
+  it("updateTranscriptEntry patches a single entry in place", () => {
+    const s = fresh();
+    s.addTranscriptEntry({ speaker: "student", text: "orig", score: null });
+    const id = useSessionStore.getState().transcript[0].id;
+    s.updateTranscriptEntry(id, { text: "fixed", score: 3.4, promptVersion: "judge-v2" });
+    const entry = useSessionStore.getState().transcript[0];
+    expect(entry).toMatchObject({ text: "fixed", score: 3.4, promptVersion: "judge-v2" });
+  });
+
   it("finishTurn flushes the caption to the transcript and ends", () => {
     const s = fresh();
     s.appendDelta("A final question?");
