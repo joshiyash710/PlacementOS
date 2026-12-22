@@ -877,6 +877,36 @@ class TestGetReport(unittest.TestCase):
                 body = resp.json()
                 self.assertEqual(body["closing_text"], expected)
 
+    def test_has_clip_reflects_the_student_turn_clip_ref(self):
+        """Each answer carries has_clip = (clip_ref is not None) so the Proof
+        Card picker can gate eligibility (FR-F1, backend follow-up 5)."""
+        # Column order matches the report SELECT (17 cols incl. trailing clip_ref).
+        with_clip = (
+            "qid1", "Q1", "aid1", 4, 3, 3, 4, 3.6,
+            "a quote", None, None, None, None, False,
+            "answer one", "judge-v1", "clip-storage-key",
+        )
+        without_clip = (
+            "qid2", "Q2", "aid2", 2, 2, 2, 2, 2.0,
+            None, None, None, None, None, False,
+            "answer two", "judge-v1", None,
+        )
+
+        @contextmanager
+        def _ctx(uid):
+            cur = MagicMock()
+            cur.fetchall.return_value = [with_clip, without_clip]
+            yield cur
+
+        with self._session_row_status("ready"):
+            with patch("api.routes.interviews.rls_session", _ctx):
+                resp = _make_client(USER_A).get(f"/api/interviews/{SESSION_ID}/report")
+                self.assertEqual(resp.status_code, 200)
+                answers = resp.json()["answers"]
+                self.assertEqual(len(answers), 2)
+                self.assertTrue(answers[0]["has_clip"])
+                self.assertFalse(answers[1]["has_clip"])
+
     def test_no_odds_field_in_report_schema(self):
         """ReportResponse keys never include hiring_probability or odds (Rule 4)."""
         with self._session_row_status("ready"):
