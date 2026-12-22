@@ -1,0 +1,53 @@
+/*
+ * PlacementOS design tokens (T-FE-1).
+ *
+ * Two groups, both ratified for the ai-interview frontend:
+ *  1. The five Constitution §8 load-bearing colors (Cobalt / Navy / Pale-blue /
+ *     Gold / White). Gold is reserved for the single primary action or a gap
+ *     indicator (incl. the active mic ring, OQ-J) — never decoration.
+ *  2. The six OQ-I tokens (error/success/depth/panel/muted) ratified by the
+ *     owner 2026-12-20 (review.md "Phase 4 frontend kickoff"). The borderline
+ *     --text-muted (#9AA6D6 on --bg-panel ≈ 4.6:1) passes §17's ≥4.5:1.
+ *
+ * 4px corners everywhere (--radius). Red Hat Display/Text are wired via
+ * next/font in app/layout.tsx, which sets --font-display / --font-text.
+ */
+:root {
+  /* Constitution §8 — load-bearing palette */
+  --color-cobalt: #1532c8;
+  --color-navy: #0a1a66;
+  --color-pale-blue: #eaefff;
+  --color-gold: #ffc53d;
+  --color-white: #ffffff;
+
+  /* OQ-I — ratified extension tokens (status + depth) */
+  --color-error: #ff6b6b;
+  --color-success: #36c18b;
+  --bg-deep: #070b1e;
+  --bg-panel: #111a3d;
+  --text-muted: #9aa6d6;
+  --text-muted-2: #6c78a8;
+
+  /* Shape */
+  --radius: 4px;
+
+  /* Font-family vars (populated by next/font in layout; fallbacks for tests) */
+  --font-display: "Red Hat Display", system-ui, sans-serif;
+  --font-text: "Red Hat Text", system-ui, sans-serif;
+}
+
+/*
+ * Global motion policy (Constitution §8 / spec §8): under
+ * prefers-reduced-motion, suppress all non-functional animation and
+ * transitions. Functional, instantaneous state changes remain.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
