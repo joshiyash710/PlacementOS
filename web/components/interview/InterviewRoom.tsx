@@ -1,0 +1,223 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { connectLive, type LiveClient } from "@/lib/liveClient";
+import { useSessionStore } from "@/stores/sessionStore";
+import { ConversationStage } from "./ConversationStage";
+import { LiveTranscript } from "./LiveTranscript";
+
+/**
+ * T-FE-4 — the live interview room orchestrator (spec §8.2).
+ *
+ * Owns the WebSocket lifecycle (connect on mount → close on unmount), maps
+ * server frames into the session store, and lays out the header strip, the
+ * conversation stage, the transcript, and the candidate controls. Mic capture
+ * + VAD land in T-FE-5 and the full type panel in T-FE-6; here the mic button
+ * is a state toggle and the type box sends a `typed-answer` frame so the room
+ * already drives end-to-end. `connect` is injectable for tests.
+ */
+export interface InterviewRoomProps {
+  sessionId: string;
+  title?: string;
+  authToken?: string | null;
+  /** Topic count for the progress dots; dots are hidden when unknown (0). */
+  topicCount?: number;
+  onEnd?: () => void;
+  connect?: typeof connectLive;
+}
+
+function ElapsedTimer() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  const ss = String(seconds % 60).padStart(2, "0");
+  return (
+    <span aria-label="Elapsed time" className="font-display text-sm tabular-nums text-pale-blue">
+      {mm}:{ss}
+    </span>
+  );
+}
+
+export function InterviewRoom({
+  sessionId,
+  title = "Your project interview",
+  authToken = null,
+  topicCount = 0,
+  onEnd,
+  connect = connectLive,
+}: InterviewRoomProps) {
+  const clientRef = useRef<LiveClient | null>(null);
+  const [typing, setTyping] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [micOn, setMicOn] = useState(false);
+
+  const status = useSessionStore((s) => s.status);
+  const caption = useSessionStore((s) => s.caption);
+  const level = useSessionStore((s) => s.level);
+  const sourcePath = useSessionStore((s) => s.sourcePath);
+  const remaining = useSessionStore((s) => s.remaining);
+  const transcript = useSessionStore((s) => s.transcript);
+  const closingText = useSessionStore((s) => s.closingText);
+
+  useEffect(() => {
+    const store = useSessionStore.getState();
+    store.reset();
+    const client = connect(
+      sessionId,
+      {
+        onOpen: () => useSessionStore.getState().setStatus("live"),
+        onClose: (code) => {
+          const s = useSessionStore.getState();
+          if (s.status !== "done") s.setStatus(code === 1000 ? "done" : "error");
+        },
+        onError: () => useSessionStore.getState().setStatus("error"),
+        onFrame: (frame) => {
+          const s = useSessionStore.getState();
+          switch (frame.type) {
+            case "delta":
+              s.appendDelta(frame.text);
+              break;
+            case "source":
+              s.setSource(frame.path);
+              break;
+            case "level":
+              s.setLevel(frame.value);
+              break;
+            case "done":
+              s.finishTurn(frame.closing_text);
+              break;
+          }
+        },
+      },
+      { authToken },
+    );
+    clientRef.current = client;
+    return () => client.close();
+    // Reconnect only when the session changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+
+  function submitTypedAnswer() {
+    const text = answer.trim();
+    if (!text) return;
+    const store = useSessionStore.getState();
+    clientRef.current?.send({ type: "typed-answer", text });
+    if (store.caption) {
+      store.addTranscriptEntry({ speaker: "ai", text: store.caption, score: null });
+    }
+    store.addTranscriptEntry({ speaker: "student", text, score: null });
+    store.resetCaption();
+    setAnswer("");
+  }
+
+  const statusText =
+    status === "connecting"
+      ? "Connecting…"
+      : status === "error"
+        ? "Connection lost. Trying to reconnect…"
+        : status === "done"
+          ? "Interview complete."
+          : micOn
+            ? "Listening…"
+            : "Tap the mic to answer, or type your answer.";
+
+  return (
+    <div className="mx-auto flex min-h-screen max-w-2xl flex-col">
+      {/* Header strip — at 390px the title hides; dots/timer/End stay. */}
+      <header className="flex items-center justify-between gap-2 border-b border-bg-panel px-3 py-2">
+        <h1 className="hidden truncate font-display text-sm text-pale-blue sm:block">
+          {title}
+        </h1>
+        {topicCount > 0 ? (
+          <ol aria-label="Topic progress" className="flex items-center gap-1">
+            {Array.from({ length: topicCount }).map((_, i) => (
+              <li
+                key={i}
+                aria-hidden="true"
+                className={`h-2 w-2 rounded ${i === 0 ? "bg-cobalt" : "bg-navy"}`}
+              />
+            ))}
+          </ol>
+        ) : null}
+        <ElapsedTimer />
+        <button
+          type="button"
+          onClick={() => {
+            clientRef.current?.close();
+            onEnd?.();
+          }}
+          className="rounded bg-bg-panel px-3 py-1.5 text-sm text-pale-blue"
+        >
+          End
+        </button>
+      </header>
+
+      <main className="flex flex-1 flex-col gap-4 px-3 py-4">
+        <ConversationStage caption={caption} level={level} sourcePath={sourcePath} />
+        <LiveTranscript entries={transcript} />
+        {closingText ? (
+          <p className="text-sm text-text-muted">{closingText}</p>
+        ) : null}
+      </main>
+
+      {/* Candidate controls */}
+      <footer className="flex flex-col gap-2 border-t border-bg-panel px-3 py-3">
+        <p role="status" aria-live="polite" className="text-xs text-text-muted">
+          {statusText}
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMicOn((v) => !v)}
+            aria-pressed={micOn}
+            aria-label={
+              micOn ? "Stop answering" : "Answer with your microphone"
+            }
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-cobalt text-white ${
+              micOn ? "ring-2 ring-gold" : ""
+            }`}
+          >
+            <span aria-hidden="true">●</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTyping((v) => !v)}
+            className="text-sm text-cobalt underline"
+          >
+            {typing ? "Hide typing" : "Type my answer"}
+          </button>
+          <span className="ml-auto text-xs text-text-muted">
+            {remaining === null ? "Remaining: Unknown" : `Remaining: ${remaining}`}
+          </span>
+        </div>
+
+        {typing ? (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="type-answer" className="sr-only">
+              Type your answer
+            </label>
+            <textarea
+              id="type-answer"
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              rows={3}
+              placeholder="Type your answer…"
+              className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
+            />
+            <button
+              type="button"
+              onClick={submitTypedAnswer}
+              disabled={answer.trim() === ""}
+              className="self-start rounded bg-cobalt px-4 py-2 text-sm text-white disabled:opacity-45"
+            >
+              Send answer
+            </button>
+          </div>
+        ) : null}
+      </footer>
+    </div>
+  );
+}
