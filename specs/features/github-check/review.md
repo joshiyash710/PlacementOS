@@ -5,9 +5,18 @@
 **Artifacts reviewed:** `spec.md` (§1–23, DRAFT) and `tasks.md` (17 tasks + 5 checkpoints, OQ-1/2/3 resolved).
 
 ## Decision
-**`REVISION_REQUIRED` — Specification gate FAIL (returns to system-architect).**
+**`APPROVED` — Specification gate PASS (rev 2, 2026-12-23).** Was `REVISION_REQUIRED` on the first pass (below); the six changes have been folded into `spec.md`/`tasks.md` rev 2 and re-verified (see "Rev-2 resolution"). Phase 4 may begin, starting at `T-GC-CONSENT-1`, subject only to the standing owner gate (**ASM-1** auth slice + live Supabase project before UI integration / deploy).
 
+### First-pass decision (superseded): `REVISION_REQUIRED` — Specification gate FAIL
 The architecture is constitutionally sound and the reuse story is right (no duplication; all scoring stays in `api/rules/`; zero AI). But the audit found **one integrity gap that can change the spec (C-1, GitHub account ownership)** and **three correctness/task defects (C-2 consent CHECK migration, C-3 re-scan staleness, C-4 rate-limit semantics)** that must be resolved in the artifacts before any Phase-4 code. None require re-authoring the spec wholesale; they are targeted revisions + one owner decision. Re-review is fast once folded in.
+
+## Rev-2 resolution (2026-12-23) — all six changes verified folded in
+- **C-1 (owner decision = option (a)):** GitHub account treated as a self-asserted, **unverified** source for R1. Verified in rev 2: new goal G7; §1 ownership paragraph; FR-5 `verified:false`; §8 "unverified — Verify in an interview" sub-label + self-asserted banner; §15 + R5 risk; AC-11; carried through T-GC-DB-1/SVC-1/SVC-2/API-TEST-1/FE-1/FE-2. OAuth deferred (NG2). ✓
+- **C-2:** migration `0009_consent_scope_github_scan.sql` alters the `consent_grant.scope` CHECK (grounded — 0003 line 208 enumerates the four scopes); T-GC-CONSENT-1 now owns enum + migration + live-constraint integration test + docstring; AC-13. ✓
+- **C-3:** FR-8 respecified as set-reconciliation within `source='github'` (upsert detected, delete absent); `GET /latest` pinned to read the persisted layer; T-GC-SVC-1/SVC-2 (`reconcile_github_evidence`) + T-GC-IT-1 drop-skill test; AC-10. ✓
+- **C-4:** append-only `github_scan_attempt` ledger counts **attempts incl. failures** (§12/§18, FR-9/FR-12); T-GC-DB-1 table + T-GC-SVC-3 DB-backed limiter + T-GC-IT-1 failed-attempt-counted test; AC-7 updated. ✓
+- **C-5:** "never downgrade" generalised to any non-github row; cross-lane coordination note (§22) that the interview writeback must adopt the same table/`UNIQUE`/§7.5; T-GC-IT-1 seeds a Verified row that must survive re-scan + delete; AC-3 updated. ✓
+- **C-6 / C-7:** revocation≠deletion made explicit (FR-11, §15) with the delete action surfaced at revoke (T-GC-FE-1/2); precedence documented as by-source with the "Needs-improvement outranks Demonstrated" boundary test (FR-7, §12, T-GC-RULES-TEST-1); AC-12. ✓
 
 ## Constitutional audit
 - **Five Rules:**
@@ -55,5 +64,6 @@ The architecture is constitutionally sound and the reuse story is right (no dupl
 All six are confined to `spec.md` (§3/§8/§11/§12/§15/FR-8) and `tasks.md` (T-GC-CONSENT-1, T-GC-SVC-1/2/3, T-GC-RULES-TEST-1, T-GC-IT-1). No change to the overall architecture, the reuse plan, or the checkpoint structure.
 
 ## Gate record
-- **Specification gate: FAIL (2026-12-23)** — `REVISION_REQUIRED`. Returns to system-architect for the six targeted changes above; C-1 additionally needs an owner decision. Re-review on resubmission. No implementation (Phase 4) begins until the Specification gate is PASS.
+- **Specification gate: FAIL (2026-12-23, first pass)** — `REVISION_REQUIRED`. Returned to system-architect for the six targeted changes; C-1 needed an owner decision.
+- **Specification gate: PASS (2026-12-23, rev 2)** — `APPROVED`. Owner resolved C-1 = option (a); all six changes verified folded into `spec.md`/`tasks.md` rev 2 (see "Rev-2 resolution"). Phase 4 may begin at `T-GC-CONSENT-1`. Standing owner gate: **ASM-1** (auth slice + live Supabase project) before UI integration / deploy; CHECKPOINT-1 (DB migrations 0008+0009) is the first in-lane gate.
 - Implementation / Testing / Security / Release gates: not entered.
