@@ -21,18 +21,22 @@ from pydantic import BaseModel
 
 
 class ConsentScope(str, Enum):
-    """Granular consent scopes (FR-I1, migration 0003).
+    """Granular consent scopes (FR-I1, migrations 0003 + 0009).
 
-    Exactly four values, one per dimension of consent.  Using an Enum here
-    means FastAPI will validate the value at request parse time and return 422
-    automatically if an unknown string is submitted — no manual check needed in
-    the route handler.
+    Five values, one per dimension of consent.  The first four are the
+    interview scopes (session-scoped); ``github_scan`` is the GitHub Check
+    scope and is **profile-scoped** — recorded with ``session_id = NULL``
+    because it exists before and independently of any interview session
+    (GitHub Check spec §15 / FR-1, C-2).  Using an Enum here means FastAPI
+    validates the value at request parse time and returns 422 automatically
+    if an unknown string is submitted — no manual check needed in the route.
     """
 
     mic = "mic"
     save_recording = "save_recording"
     keep_clip = "keep_clip"
     publish_clip = "publish_clip"
+    github_scan = "github_scan"
 
 
 # ---------------------------------------------------------------------------
@@ -46,8 +50,9 @@ class ConsentRequest(BaseModel):
     Fields
     ------
     scope:
-        One of the four granular consent dimensions.  Invalid values → 422
-        from FastAPI's Pydantic validation layer before the route body runs.
+        One of the granular consent dimensions (``ConsentScope``).  Invalid
+        values → 422 from FastAPI's Pydantic validation layer before the route
+        body runs.
     granted:
         ``True`` = student grants consent; ``False`` = student revokes.
         A revocation is a new append-only row (Constitution §11.3).

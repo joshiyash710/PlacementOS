@@ -12,9 +12,11 @@ Design principles
 * Latest-row-wins — ``has_consent`` returns the ``granted`` flag from the row
   with the highest ``created_at`` for the given user + scope (+ optional
   session_id filter).
-* Granular consent — four independent scopes:
-      mic | save_recording | keep_clip | publish_clip
-  each scoped separately (Constitution §11.3, FR-I1).
+* Granular consent — five independent scopes:
+      mic | save_recording | keep_clip | publish_clip | github_scan
+  each scoped separately (Constitution §11.3, FR-I1).  ``github_scan`` is
+  profile-scoped (session_id NULL — GitHub Check spec §15 / FR-1, C-2); the
+  other four are interview-session scoped.
 * No silent failures — wrong scope raises ``ValueError`` before any DB touch.
 * Every public function takes ``user_id`` and uses ``rls_session`` so RLS is
   enforced at the DB level (Constitution §11.1).
@@ -28,10 +30,10 @@ from api.services.db import rls_session
 
 logger = logging.getLogger(__name__)
 
-# Exactly the four scopes defined in the migration CHECK constraint
-# (migration 0003).  Reject anything else before touching the DB.
+# The scopes defined in the migration CHECK constraint (0003 + 0009).
+# Reject anything else before touching the DB.
 VALID_SCOPES: frozenset[str] = frozenset(
-    {"mic", "save_recording", "keep_clip", "publish_clip"}
+    {"mic", "save_recording", "keep_clip", "publish_clip", "github_scan"}
 )
 
 
@@ -58,7 +60,8 @@ def record_consent(
         parameter only — never interpolated into SQL.
     scope:
         One of ``"mic"``, ``"save_recording"``, ``"keep_clip"``,
-        ``"publish_clip"``.  Raises ``ValueError`` for any other value.
+        ``"publish_clip"``, ``"github_scan"``.  Raises ``ValueError`` for any
+        other value.
     granted:
         ``True`` = student granted consent; ``False`` = student revoked.
     session_id:
