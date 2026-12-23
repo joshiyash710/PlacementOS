@@ -190,10 +190,10 @@ Invariant: **a failed scan persists nothing.**
 - **R4 (owning `skill_evidence` before the Twin spec):** mitigated by keeping the table minimal and source-layered so the Twin spec extends, not rewrites, it. (Owner decision 2026-12-23.)
 - **ASM:** auth slice first (ASM-1); `test>repo>resume` precedence (IMPL §3) is authoritative; only public repos; post-launch threshold tuning expected.
 
-### Open questions for review
-- **OQ-1:** `skill_evidence` github layer = upsert-latest (recommended) vs append-per-scan? (History already preserved in `github_scan`.)
-- **OQ-2:** synchronous scan (recommended for R1) vs 202→poll background job?
-- **OQ-3:** local rate-limit value (recommended 5/user/hr).
+### Open questions — RESOLVED (owner, 2026-12-23)
+- **OQ-1 → upsert-latest.** `skill_evidence` github layer is `UNIQUE(user_id, skill, source)` and upserted per scan; immutable scan history lives in `github_scan`.
+- **OQ-2 → synchronous.** `POST /scan` runs synchronously with a loading state for R1; a 202→poll background-job upgrade is a deferred follow-up only if p95 proves poor (R3/§18).
+- **OQ-3 → 5 scans/user/hour** local cap (tunable named constant).
 
 ---
 **Constitution check:** Five Rules upheld — Rule 1 (no invention: conservative signals, failed scan persists nothing, honest empty state); Rule 2 (source: every signal carries repo + detail); Rule 3 (rules decide: all scoring in `github_signals`, zero AI); Rule 4 (no hiring odds / no cross-student comparison); Rule 5 (granular `github_scan` consent, append-only). Provenance stored (`rules_version`, `scan_id`, date). RLS + wrong-user test on both new tables (mandatory gate). No silent overwrite: scans are immutable source records; Verified is never downgraded by a repo signal (§7.5). Interview remains the only LangGraph/AI path — this feature adds none.
