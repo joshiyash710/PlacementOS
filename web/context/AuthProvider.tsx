@@ -15,6 +15,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -43,27 +44,39 @@ interface AuthProviderProps {
   client?: SupabaseClient;
 }
 
-export function AuthProvider({ children, client = getSupabaseClient() }: AuthProviderProps) {
+export function AuthProvider({ children, client: injectedClient }: AuthProviderProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
 
+  // Resolve the Supabase client LAZILY (browser-only). The static export
+  // prerenders this client component at build time where no NEXT_PUBLIC_* env
+  // exists; constructing the client at render would throw. Tests pass a client;
+  // otherwise it's built the first time it's actually needed (in an effect or a
+  // sign-in callback — both browser-only).
+  const clientRef = useRef<SupabaseClient | null>(injectedClient ?? null);
+  const getClient = useCallback((): SupabaseClient => {
+    if (!clientRef.current) clientRef.current = getSupabaseClient();
+    return clientRef.current;
+  }, []);
+
   const signOut = useCallback(async () => {
-    const res = await client.auth.signOut();
+    const res = await getClient().auth.signOut();
     if (res.error) throw res.error;
-  }, [client]);
+  }, [getClient]);
 
   const signIn = useCallback(
-    (email: string, password: string) => libSignIn(email, password, client),
-    [client],
+    (email: string, password: string) => libSignIn(email, password, getClient()),
+    [getClient],
   );
   const signUp = useCallback(
-    (email: string, password: string) => libSignUp(email, password, client),
-    [client],
+    (email: string, password: string) => libSignUp(email, password, getClient()),
+    [getClient],
   );
 
   // Restore the persisted session, then track every auth change.
   useEffect(() => {
     let active = true;
+    const client = getClient();
 
     client.auth.getSession().then(({ data }) => {
       if (!active) return;
@@ -80,7 +93,7 @@ export function AuthProvider({ children, client = getSupabaseClient() }: AuthPro
       active = false;
       data.subscription.unsubscribe();
     };
-  }, [client]);
+  }, [getClient]);
 
   // Mirror the token + signOut into the module store for non-React consumers.
   const accessToken = session?.access_token ?? null;
