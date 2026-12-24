@@ -11,7 +11,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Banner } from "@/components/ui";
 import { AuthError, signIn as libSignIn, signUp as libSignUp } from "@/lib/auth";
 
 type Mode = "signin" | "signup";
@@ -93,20 +92,23 @@ export function LoginForm({
           role="alert"
           aria-live="assertive"
           tabIndex={-1}
-          className="rounded border border-error bg-bg-panel px-3 py-2 text-sm text-pale-blue outline-none"
+          className="rounded-[var(--radius-sm)] border border-error bg-surface-subtle px-3 py-2 text-sm text-ink-strong outline-none"
         >
           {error}
         </div>
       ) : null}
 
       {confirmEmail ? (
-        <Banner variant="success">
+        <div
+          role="status"
+          className="rounded-[var(--radius-sm)] border border-success bg-surface-subtle px-3 py-2 text-sm text-ink-strong"
+        >
           We&apos;ve sent a confirmation link to {confirmEmail}.
-        </Banner>
+        </div>
       ) : null}
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="login-email" className="text-sm text-pale-blue">
+        <label htmlFor="login-email" className="text-sm font-medium text-ink-strong">
           Email
         </label>
         <input
@@ -116,12 +118,12 @@ export function LoginForm({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           aria-describedby={error ? "login-error" : undefined}
-          className="rounded border border-text-muted bg-bg-panel px-3 py-2 text-sm text-pale-blue"
+          className="rounded-[var(--radius-sm)] border border-line bg-surface px-3 py-2 text-sm text-ink-strong"
         />
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="login-password" className="text-sm text-pale-blue">
+        <label htmlFor="login-password" className="text-sm font-medium text-ink-strong">
           Password
         </label>
         <input
@@ -131,14 +133,14 @@ export function LoginForm({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           aria-describedby={error ? "login-error" : undefined}
-          className="rounded border border-text-muted bg-bg-panel px-3 py-2 text-sm text-pale-blue"
+          className="rounded-[var(--radius-sm)] border border-line bg-surface px-3 py-2 text-sm text-ink-strong"
         />
       </div>
 
       <button
         type="submit"
         disabled={!canSubmit}
-        className="rounded bg-cobalt px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+        className="rounded-[var(--radius-sm)] bg-cobalt px-4 py-2.5 text-sm font-semibold text-on-brand disabled:opacity-50"
       >
         {submitting ? "Working…" : submitLabel}
       </button>
@@ -146,7 +148,7 @@ export function LoginForm({
       <button
         type="button"
         onClick={toggleMode}
-        className="self-center text-sm text-text-muted underline"
+        className="self-center text-sm font-medium text-cobalt underline"
       >
         {isSignup ? "Already have an account? Sign in" : "Create an account"}
       </button>

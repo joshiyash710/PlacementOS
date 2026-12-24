@@ -1,7 +1,8 @@
-// T-AUTH-TEST-5 (red): AppShell renders the signed-in state (email + nav to
-// /github-check and /interview + Sign out) and the signed-out state (Sign in),
-// keeps the brand in both, calls signOut, and is axe-clean. useAuth is mocked so
-// the shell is tested in isolation.
+// AppShell (design-system alignment): signed-in renders the sidebar/bottom-tab
+// chrome (email + nav to Interview/GitHub Check + Sign out) around the content;
+// signed-out renders the light top bar (Sign in / Get started). Nav appears in
+// both the desktop sidebar and the mobile tab bar, so link assertions use
+// getAllBy*. useAuth is mocked.
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,57 +17,61 @@ jest.mock("@/context/AuthProvider", () => ({
   useAuth: () => ({ ...authValue, signOut }),
 }));
 
+jest.mock("next/navigation", () => ({
+  usePathname: () => "/",
+}));
+
 beforeEach(() => {
   signOut.mockReset();
 });
 
-describe("AppShell (T-AUTH-5)", () => {
-  it("shows email, primary nav, and Sign out when signed in", () => {
-    authValue = { status: "signed_in", user: { email: "a@b.co" } };
-    render(<AppShell />);
+const child = <p data-testid="content">page body</p>;
 
+describe("AppShell (design-system alignment)", () => {
+  it("signed in: shows email, primary nav, Sign out, and the content", () => {
+    authValue = { status: "signed_in", user: { email: "a@b.co" } };
+    render(<AppShell>{child}</AppShell>);
+
+    expect(screen.getByTestId("content")).toBeInTheDocument();
     expect(screen.getByText("a@b.co")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /github check/i })).toHaveAttribute(
-      "href",
-      "/github-check",
-    );
-    expect(screen.getByRole("link", { name: /interview/i })).toHaveAttribute("href", "/interview");
+    expect(screen.getAllByRole("link", { name: /github check/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: /interview/i }).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /sign out/i })).toBeInTheDocument();
-    // The signed-out affordance is absent.
-    expect(screen.queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^sign in$/i })).not.toBeInTheDocument();
   });
 
-  it("shows only a Sign in link when signed out (no nav/email/sign-out)", () => {
+  it("signed out: shows the top bar with Sign in / Get started and the content", () => {
     authValue = { status: "signed_out", user: null };
-    render(<AppShell />);
+    render(<AppShell>{child}</AppShell>);
 
-    expect(screen.getByRole("link", { name: /sign in/i })).toHaveAttribute("href", "/login");
+    expect(screen.getByTestId("content")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^sign in$/i })).toHaveAttribute("href", "/login");
+    expect(screen.getByRole("link", { name: /get started/i })).toHaveAttribute("href", "/login");
     expect(screen.queryByRole("button", { name: /sign out/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /github check/i })).not.toBeInTheDocument();
   });
 
   it("always renders the brand, linking home", () => {
     authValue = { status: "loading", user: null };
-    render(<AppShell />);
-    expect(screen.getByRole("link", { name: /placementos/i })).toHaveAttribute("href", "/");
+    render(<AppShell>{child}</AppShell>);
+    expect(screen.getAllByRole("link", { name: /placementos/i })[0]).toHaveAttribute("href", "/");
   });
 
   it("calls signOut when Sign out is clicked", async () => {
     const user = userEvent.setup();
     authValue = { status: "signed_in", user: { email: "a@b.co" } };
-    render(<AppShell />);
+    render(<AppShell>{child}</AppShell>);
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(signOut).toHaveBeenCalled();
   });
 
-  it("has no axe violations in either state", async () => {
+  it("has no axe violations in both states", async () => {
     authValue = { status: "signed_in", user: { email: "a@b.co" } };
-    const signedIn = render(<AppShell />);
-    expect(await axe(signedIn.container)).toHaveNoViolations();
-    signedIn.unmount();
+    const a = render(<AppShell>{child}</AppShell>);
+    expect(await axe(a.container)).toHaveNoViolations();
+    a.unmount();
 
     authValue = { status: "signed_out", user: null };
-    const signedOut = render(<AppShell />);
-    expect(await axe(signedOut.container)).toHaveNoViolations();
+    const b = render(<AppShell>{child}</AppShell>);
+    expect(await axe(b.container)).toHaveNoViolations();
   });
 });

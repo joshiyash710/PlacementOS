@@ -36,8 +36,7 @@ export default function RootLayout({
             persistent top bar. Neither guards content — public routes (`/`,
             `/proof`) render signed-out; protected pages opt into RequireAuth. */}
         <AuthProvider>
-          <AppShell />
-          {children}
+          <AppShell>{children}</AppShell>
         </AuthProvider>
       </body>
     </html>

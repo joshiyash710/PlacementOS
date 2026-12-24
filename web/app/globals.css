@@ -15,8 +15,8 @@ body {
 }
 
 body {
-  background-color: var(--bg-deep);
-  color: var(--color-pale-blue);
+  background-color: var(--surface);
+  color: var(--ink);
   font-family: var(--font-text);
 }
 

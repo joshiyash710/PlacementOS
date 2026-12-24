@@ -15,6 +15,7 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Load-bearing palette
         cobalt: "var(--color-cobalt)",
         navy: "var(--color-navy)",
         "pale-blue": "var(--color-pale-blue)",
@@ -22,10 +23,20 @@ const config: Config = {
         white: "var(--color-white)",
         error: "var(--color-error)",
         success: "var(--color-success)",
-        "bg-deep": "var(--bg-deep)",
-        "bg-panel": "var(--bg-panel)",
-        "text-muted": "var(--text-muted)",
-        "text-muted-2": "var(--text-muted-2)",
+        // Semantic (light-theme) surfaces + ink
+        surface: "var(--surface)",
+        "surface-subtle": "var(--surface-subtle)",
+        "surface-muted": "var(--surface-muted)",
+        "surface-brand": "var(--surface-brand)",
+        "surface-brand-deep": "var(--surface-brand-deep)",
+        "surface-accent": "var(--surface-accent)",
+        "ink-strong": "var(--ink-strong)",
+        ink: "var(--ink)",
+        "ink-muted": "var(--ink-muted)",
+        "on-brand": "var(--on-brand)",
+        "on-accent": "var(--on-accent)",
+        line: "var(--border)",
+        "line-strong": "var(--border-strong)",
       },
       fontFamily: {
         display: ["var(--font-display)", "system-ui", "sans-serif"],
