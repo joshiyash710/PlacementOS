@@ -3,14 +3,18 @@
 import { useRouter } from "next/navigation";
 import { EquipmentCheck } from "@/components/interview/EquipmentCheck";
 import { SetupForm } from "@/components/interview/SetupForm";
+import { RequireAuth } from "@/components/auth/RequireAuth";
+import { useAuth } from "@/context/AuthProvider";
 
 /**
  * Interview setup screen (`/interview`, spec §8.1). Shows the brief + equipment
  * check + setup form. On a prepared plan it enters the room (T-FE-4) via a
- * query param — static export has no dynamic routes (strategy §2).
+ * query param — static export has no dynamic routes (strategy §2). Protected by
+ * RequireAuth; the JWT from context is passed to the setup lib calls (FR-9).
  */
-export default function InterviewSetupPage() {
+function InterviewSetupInner() {
   const router = useRouter();
+  const { accessToken } = useAuth();
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-6 px-4 py-8">
@@ -27,10 +31,19 @@ export default function InterviewSetupPage() {
       <EquipmentCheck />
 
       <SetupForm
+        authToken={accessToken}
         onReady={(sessionId) =>
           router.push(`/interview/session?id=${encodeURIComponent(sessionId)}`)
         }
       />
     </main>
+  );
+}
+
+export default function InterviewSetupPage() {
+  return (
+    <RequireAuth>
+      <InterviewSetupInner />
+    </RequireAuth>
   );
 }
