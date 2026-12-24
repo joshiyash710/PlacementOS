@@ -25,7 +25,7 @@ function LoginInner() {
     <main className="flex min-h-[80vh] items-center justify-center bg-surface-muted px-4 py-12">
       <div className="w-full max-w-sm rounded-[var(--radius)] border border-line bg-surface p-8 shadow-sm">
         <div className="flex flex-col gap-1">
-          <h1 className="font-display text-xl font-bold text-ink-strong">Sign in to PlacementOS</h1>
+          <h1 className="font-display text-xl font-bold text-ink-strong">Welcome to PlacementOS</h1>
           <p className="text-sm text-ink-muted">Prove what you can really do.</p>
         </div>
         <div className="mt-6">

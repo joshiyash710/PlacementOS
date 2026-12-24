@@ -84,15 +84,24 @@ export async function signIn(
 /**
  * Create an account. If the project requires email confirmation, the returned
  * `session` is null and the caller shows a "check your email" state — no throw.
+ * The optional `fullName` is stored as Supabase user metadata (`full_name`).
  */
 export async function signUp(
   email: string,
   password: string,
+  fullName?: string,
   client: SupabaseClient = getSupabaseClient(),
 ): Promise<AuthData> {
+  const trimmedName = fullName?.trim();
   let res;
   try {
-    res = await client.auth.signUp({ email, password });
+    res = await client.auth.signUp({
+      email,
+      password,
+      ...(trimmedName
+        ? { options: { data: { full_name: trimmedName } } }
+        : {}),
+    });
   } catch (e) {
     throw mapAuthError(e);
   }
