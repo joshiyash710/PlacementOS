@@ -32,4 +32,47 @@ No spec re-authoring required (C-1/C-2 already folded). The plan may proceed to 
 
 ## Gate record
 - **Specification gate: PASS (2026-12-23)** — `APPROVED`. C-1/C-2 folded during authoring; C-3 is a CHECKPOINT verification; the live sign-in + RLS smoke are owner-gated (§25). Phase 4 begins at `T-AUTH-DEP-1`.
-- Implementation / Testing / Security / Release gates: not entered.
+- **Implementation / Testing / Security gate: CONDITIONAL PASS (2026-12-24)** — see CHECKPOINT-AUTH below. All offline criteria PASS; formal `APPROVED` awaits the owner-gated live runs.
+- Release gate: not entered.
+
+---
+
+# CHECKPOINT-AUTH — Implementation / Testing / Security review
+
+**Reviewers:** Engineering Manager + security-redteam-engineer (Opus 4.8) · **Date:** 2026-12-24 · **Scope:** the implemented Auth & App-Shell slice as merged to `main`.
+
+**Artifacts reviewed:** merged PRs **#33** (T-AUTH-DEP-1 + T-AUTH-1: `@supabase/supabase-js`, `.env.example`, `supabaseClient.ts`, `auth.ts`), **#34** (T-AUTH-2: `AuthProvider`, `authStore`, `apiClient`/`authedFetch`), **#35** (T-AUTH-3: `RequireAuth`), **#37** (T-AUTH-4: `LoginForm` + `/login`), **#38** (T-AUTH-5: `AppShell` + `layout.tsx` wiring + the lazy-client build-safety fix), **#39** (T-AUTH-6: page wiring to `authedFetch`/context token + `RequireAuth` guards), **#40** (T-AUTH-GUARD-1: the service-role/AI import guard). Supporting: **#36** restored the GitHub Check FE (dropped in the earlier #31 merge) so T-AUTH-6 could wire it.
+
+## Decision
+**`CONDITIONAL PASS`.** Every offline acceptance criterion is met and verified by executed tests; the slice is constitutionally clean (no AI, anon-key-only, non-leaky errors, Proof Card still public) and introduced **no backend change**. The **only** outstanding items are the owner-gated live runs (AC-1/AC-2 live, the real-user half of AC-3, and the two-user RLS isolation smoke), which need a provisioned Supabase project (T-AUTH-UP-1 / §25). Formal `APPROVED` is withheld until those run green once creds exist.
+
+## Evidence (executed)
+- **Full web suite: 190 pass / 37 suites** on `main` (2026-12-24); `tsc` clean; `next lint` clean; `next build` prerenders all 10 routes.
+- No backend change: `api/deps.py` + RLS untouched (NG5).
+
+## Acceptance-criteria audit
+| AC | Status | Evidence |
+|----|--------|----------|
+| **AC-1** sign up / in / out (email+password) | **PASS (unit) · live PENDING** | `auth.ts` signIn/signUp/signOut + non-leaky mapping tested with a fake client (#33); `LoginForm` drives all paths (#37). Live happy-path owner-gated. |
+| **AC-2** session persists on reload + auto-refresh | **PARTIAL (live PENDING)** | `AuthProvider` restores via `getSession()` + tracks `onAuthStateChange` (#34, 6 tests); supabase-js owns refresh. Reload-persistence is a live check. |
+| **AC-3** every authed call carries the JWT via one `authedFetch`; GitHub Check works signed-in | **PASS (offline) · real-user live PENDING** | `authedFetch` attaches Bearer + central 401 (#34); `GitHubCheck` routes all lib calls through `fetchImpl=authedFetch` with a forwarding test (#39); interview/report carry the context token (WS needs the string). |
+| **AC-4** `RequireAuth` redirect + spinner, no flash; `/` `/proof` unguarded | **PASS** | RequireAuth 4 tests incl. no-flash (#35); github-check page-guard test (#39); build shows `/proof` lean/unguarded (90.6 kB, no auth import). |
+| **AC-5** non-leaky errors; config-missing fails loudly | **PASS** | §16 error map tested (#33); `supabaseClient` throws a clear error when env is missing (#33). |
+| **AC-6** anon key only; no service-role key / no AI import in `web/` | **PASS** | T-AUTH-GUARD-1 scanners + CI test (#40); **security-redteam verified red-when-planted end-to-end** (planted `SUPABASE_SERVICE_ROLE_KEY` in `apiClient.ts` → tree scan failed → reverted). Closes **C-3**. |
+| **AC-7** 401 clears session + routes once, no retry | **PASS** | `authedFetch` 401 test: `onUnauthorized` called once, no retry (#34). |
+| **AC-8** app shell both states, axe-clean 390px | **PASS** | AppShell 5 tests incl. axe both states (#38). |
+| **AC-9** Proof Card path public, no regression | **PASS** | `/proof` never wrapped; bundle unchanged (#38/#39 builds). |
+
+## Security sign-off (redteam)
+- **C-3 (service-role key leakage) — CLEARED.** The guard forbids the dangerous key forms (env var, `service_role` claim, camelCase) while allowing the intentional hyphenated safety comment and provider prose; verified it goes red on a planted key, not merely green on a clean tree.
+- **No AI import** in `web/` auth files — asserted by the same guard (Rule 3). ✓
+- **Anon-key-only bundle** — `.env.example` documents only `NEXT_PUBLIC_*`; no service-role reference ships. ✓
+- **Build-safety note (new, benign):** T-AUTH-5 made `AuthProvider` resolve the Supabase client lazily (browser-only) so the static export prerenders without env — reviewed, correct, no security impact (tests still inject a client).
+- Residual risks unchanged and accepted for R1: **C-4** sign-up enumeration (§17), **C-5** token-in-localStorage/XSS (clean no-`dangerouslySetInnerHTML` posture) — no new exposure introduced.
+
+## Remaining to reach formal APPROVED (owner-gated — T-AUTH-UP-1 / §25)
+1. Provision a Supabase project: `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY`, **enable email auth**, configure email delivery if confirmation is on; backend `SUPABASE_JWT_SECRET`/`SUPABASE_URL` set.
+2. Live happy path: sign-up → confirm → sign-in → reload-persists → sign-out (AC-1/AC-2).
+3. **Two-user RLS isolation smoke:** two real users each see only their own data (the data-isolation guarantee this slice carries the JWT for).
+
+On those three passing, CHECKPOINT-AUTH flips to `APPROVED` and **ASM-1 closes** — unblocking GitHub Check `CHECKPOINT-1` (apply migrations 0008/0009 + service/routes) and every remaining R1 student screen.
