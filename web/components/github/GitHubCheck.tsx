@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Banner, EmptyState, ErrorCard, Spinner } from "@/components/ui";
+import { authedFetch } from "@/lib/apiClient";
 import {
   deleteGithubData as deleteGithubDataLib,
   runScan as runScanLib,
@@ -20,13 +21,16 @@ import {
  * never compared to anyone else (Rule 4). A clear path lets the student remove
  * their GitHub data (revoke ≠ delete, C-6).
  *
- * Lib functions are injected as props for testing (mirrors SetupForm).
+ * Lib functions are injected as props for testing (mirrors SetupForm). The
+ * JWT is carried by `authedFetch` (FR-9): it attaches the current access token
+ * from the auth store and handles a 401 centrally, so no token is threaded here.
  */
 
 type Phase = "idle" | "loading" | "done" | "error";
 
 export interface GitHubCheckProps {
-  authToken?: string | null;
+  /** Auth-aware fetch (default); attaches the JWT + central 401 handling. */
+  fetchImpl?: typeof fetch;
   runScanFn?: typeof runScanLib;
   submitConsentFn?: typeof submitConsentLib;
   deleteFn?: typeof deleteGithubDataLib;
@@ -34,7 +38,7 @@ export interface GitHubCheckProps {
 }
 
 export function GitHubCheck({
-  authToken = null,
+  fetchImpl = authedFetch,
   runScanFn = runScanLib,
   submitConsentFn = submitConsentLib,
   deleteFn = deleteGithubDataLib,
@@ -55,8 +59,8 @@ export function GitHubCheck({
     setDeleted(false);
     try {
       // Consent-before-action: record the github_scan grant, then scan.
-      await submitConsentFn(true, { authToken });
-      const scan = await runScanFn(username.trim(), { authToken });
+      await submitConsentFn(true, { fetchImpl });
+      const scan = await runScanFn(username.trim(), { fetchImpl });
       setResult(scan);
       setPhase("done");
     } catch (err) {
@@ -67,7 +71,7 @@ export function GitHubCheck({
 
   async function handleDelete() {
     try {
-      await deleteFn({ authToken });
+      await deleteFn({ fetchImpl });
       setResult(null);
       setPhase("idle");
       setDeleted(true);

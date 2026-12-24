@@ -137,6 +137,33 @@ describe("GitHubCheck (T-GC-FE-2, spec §8/§9)", () => {
     expect(await screen.findByText(/data has been removed/i)).toBeInTheDocument();
   });
 
+  it("routes every lib call through the injected fetchImpl (authedFetch path, FR-9)", async () => {
+    const user = userEvent.setup();
+    const fetchImpl = jest.fn() as unknown as typeof fetch;
+    const runScanFn = jest.fn(async () => SCAN);
+    const submitConsentFn = jest.fn(async () => undefined);
+    const deleteFn = jest.fn(async () => undefined);
+    render(
+      <GitHubCheck
+        fetchImpl={fetchImpl}
+        runScanFn={runScanFn as never}
+        submitConsentFn={submitConsentFn as never}
+        deleteFn={deleteFn as never}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(/github username/i), "octocat");
+    await user.click(consentSwitch());
+    await user.click(scanButton());
+    await screen.findByText("Docker");
+    await user.click(screen.getByRole("button", { name: /remove my github data/i }));
+    await waitFor(() => expect(deleteFn).toHaveBeenCalled());
+
+    expect(submitConsentFn).toHaveBeenCalledWith(true, { fetchImpl });
+    expect(runScanFn).toHaveBeenCalledWith("octocat", { fetchImpl });
+    expect(deleteFn).toHaveBeenCalledWith({ fetchImpl });
+  });
+
   it("has no a11y violations at 390px", async () => {
     const { container } = render(
       <div style={{ width: 390 }}>
