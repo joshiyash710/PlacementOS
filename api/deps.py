@@ -37,13 +37,24 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from typing import Annotated
 
 import httpx
 import jwt
 from fastapi import Depends, Header, HTTPException
+from jwt import PyJWKClient
 
 logger = logging.getLogger(__name__)
+
+# Asymmetric algorithms used by Supabase's new JWT signing keys (P-256 ECC =
+# ES256; RSA = RS256). Tokens signed this way are verified against the project's
+# JWKS public keys, not the legacy HS256 shared secret.
+_ASYMMETRIC_ALGS = frozenset({"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "EDDSA"})
+
+# One PyJWKClient per JWKS URL (it caches fetched keys internally).
+_jwks_lock = threading.Lock()
+_jwks_clients: dict[str, PyJWKClient] = {}
 
 # ---------------------------------------------------------------------------
 # Public dependency
@@ -89,13 +100,66 @@ def get_current_user(
 def _verify_token(token: str) -> str:
     """Verify *token* and return the ``sub`` claim.
 
-    Tries local HS256 verification first (if ``SUPABASE_JWT_SECRET`` is set),
-    then falls back to the GoTrue user endpoint.  Token is never logged.
+    Routes by the token's ``alg`` header, so BOTH Supabase key systems work:
+    - asymmetric (ES256/RS256 — new signing keys) → verify against the project
+      JWKS public keys (the legacy shared secret cannot verify these);
+    - HS256 (legacy shared secret) → verify locally when ``SUPABASE_JWT_SECRET``
+      is set, else fall back to the GoTrue user endpoint.
+
+    Token is never logged.
     """
+    try:
+        alg = str(jwt.get_unverified_header(token).get("alg", "")).upper()
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Token verification failed.")
+
+    if alg in _ASYMMETRIC_ALGS:
+        return _verify_jwks(token)
+
     secret = os.environ.get("SUPABASE_JWT_SECRET", "").strip()
     if secret:
         return _verify_local(token, secret)
     return _verify_gotrue(token)
+
+
+def _jwks_client() -> PyJWKClient:
+    """Return a cached ``PyJWKClient`` for the project's JWKS endpoint."""
+    supabase_url = os.environ.get("SUPABASE_URL", "").strip()
+    if not supabase_url:
+        raise HTTPException(status_code=401, detail="Token verification failed.")
+    url = f"{supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+    with _jwks_lock:
+        client = _jwks_clients.get(url)
+        if client is None:
+            client = PyJWKClient(url)
+            _jwks_clients[url] = client
+        return client
+
+
+def _verify_jwks(token: str) -> str:
+    """Verify an asymmetric (ES256/RS256) token against the project JWKS.
+
+    The public keys are safe to fetch; the token is never logged. Used for
+    Supabase's new JWT signing keys (P-256 ECC by default).
+    """
+    if not os.environ.get("SUPABASE_URL", "").strip():
+        logger.error("SUPABASE_URL is not set; cannot verify an asymmetric JWT via JWKS.")
+        raise HTTPException(status_code=401, detail="Token verification failed.")
+    try:
+        signing_key = _jwks_client().get_signing_key_from_jwt(token)
+        payload = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=list(_ASYMMETRIC_ALGS),
+            audience="authenticated",
+        )
+    except (jwt.PyJWTError, Exception):  # noqa: BLE001 — never leak token/key details
+        raise HTTPException(status_code=401, detail="Token verification failed.")
+
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(status_code=401, detail="Token has no sub claim.")
+    return str(sub)
 
 
 def _verify_local(token: str, secret: str) -> str:
@@ -137,8 +201,14 @@ def _verify_gotrue(token: str) -> str:
         raise HTTPException(status_code=401, detail="Token verification failed.")
 
     url = f"{supabase_url.rstrip('/')}/auth/v1/user"
+    # Supabase's gateway requires an apikey header in addition to the bearer
+    # token; without it the request is rejected before GoTrue sees the token.
+    headers = {"Authorization": f"Bearer {token}"}
+    anon_key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+    if anon_key:
+        headers["apikey"] = anon_key
     try:
-        resp = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=5.0)
+        resp = httpx.get(url, headers=headers, timeout=5.0)
         resp.raise_for_status()
         user_id = resp.json().get("id")
     except (httpx.HTTPError, Exception):
