@@ -11,7 +11,10 @@
  * §8), over a pixel-grid base, with dashed guide lines and right-side labels
  * (Career profile / Practice labs / Repositories / Resume).
  *
- * No animation, so it is reduced-motion safe by construction.
+ * Motion: a soft entrance + a layered parallax float (each layer drifts at a
+ * different speed) + a gold Docker-tile pulse, via the `hero-il-*` classes in
+ * globals.css. All of it is auto-disabled under prefers-reduced-motion by the
+ * global rule in tokens.css (lands on the static resting state).
  */
 export function HeroIllustration({ className }: { className?: string }) {
   // Isometric helper: project a flat (x, y) on a layer at height `z` to screen.
@@ -54,7 +57,7 @@ export function HeroIllustration({ className }: { className?: string }) {
         viewBox="174 -4 422 402"
         fill="none"
         aria-hidden="true"
-        className="h-full w-full"
+        className="hero-il-enter h-full w-full"
       >
         {/* Dashed vertical guide lines connecting the layers */}
         {[
@@ -82,38 +85,45 @@ export function HeroIllustration({ className }: { className?: string }) {
         })}
 
         {/* ---- Layer 4 (bottom): Résumé base — navy pixel-grid tile ---- */}
-        <polygon points={tile(0, 0, W, D, 0)} fill="#07134d" />
-        <polygon points={tile(0, 0, W, D, 12)} fill="#0a1a66" />
-        {/* pixel-grid cells on the base */}
-        {Array.from({ length: 5 }).map((_, r) =>
-          Array.from({ length: 5 }).map((__, c) => {
-            const on = (r + c) % 3 === 0;
-            return (
-              <polygon
-                key={`grid-${r}-${c}`}
-                points={tile(8 + c * 11, 8 + r * 11, 8, 8, 12)}
-                fill={on ? "#3550e6" : "#15237a"}
-                fillOpacity={on ? 0.9 : 0.6}
-              />
-            );
-          })
-        )}
+        <g className="hero-il-l4">
+          <polygon points={tile(0, 0, W, D, 0)} fill="#07134d" />
+          <polygon points={tile(0, 0, W, D, 12)} fill="#0a1a66" />
+          {/* pixel-grid cells on the base */}
+          {Array.from({ length: 5 }).map((_, r) =>
+            Array.from({ length: 5 }).map((__, c) => {
+              const on = (r + c) % 3 === 0;
+              return (
+                <polygon
+                  key={`grid-${r}-${c}`}
+                  points={tile(8 + c * 11, 8 + r * 11, 8, 8, 12)}
+                  fill={on ? "#3550e6" : "#15237a"}
+                  fillOpacity={on ? 0.9 : 0.6}
+                />
+              );
+            })
+          )}
+        </g>
 
         {/* ---- Layer 3: Repositories — cobalt tile ---- */}
-        <polygon points={tile(6, 6, W - 12, D - 12, 70)} fill="#142a9e" />
-        <polygon points={tile(6, 6, W - 12, D - 12, 82)} fill="#1b37e0" />
-        {/* repo "bars" */}
-        {[0, 1, 2].map((i) => (
-          <polygon
-            key={`repo-${i}`}
-            points={tile(14, 16 + i * 13, W - 28, 7, 82)}
-            fill="#3f59ea"
-          />
-        ))}
+        <g className="hero-il-l3">
+          <polygon points={tile(6, 6, W - 12, D - 12, 70)} fill="#142a9e" />
+          <polygon points={tile(6, 6, W - 12, D - 12, 82)} fill="#1b37e0" />
+          {/* repo "bars" */}
+          {[0, 1, 2].map((i) => (
+            <polygon
+              key={`repo-${i}`}
+              points={tile(14, 16 + i * 13, W - 28, 7, 82)}
+              fill="#3f59ea"
+            />
+          ))}
+        </g>
 
         {/* ---- Layer 2: Practice labs — skill tiles (OS / RAG / SQL / Python) + GOLD Docker ---- */}
+        <g className="hero-il-l2">
         <polygon points={tile(4, 4, W - 8, D - 8, 128)} fill="#15237a" />
         <polygon points={tile(4, 4, W - 8, D - 8, 140)} fill="#2340cf" />
+        {/* Soft gold halo pulsing under the Docker (gap) tile */}
+        <polygon points={tile(30, 32, 24, 18, 141)} fill="#ffc53d" className="hero-il-dockerglow" />
         {/* skill chips laid out 2x3 on the layer face */}
         {(
           [
@@ -148,8 +158,10 @@ export function HeroIllustration({ className }: { className?: string }) {
             </g>
           );
         })}
+        </g>
 
         {/* ---- Layer 1 (top): the white job card ---- */}
+        <g className="hero-il-l1">
         <polygon points={tile(2, 2, W - 4, D - 4, 232)} fill="#c9d3f5" />
         <polygon points={tile(2, 2, W - 4, D - 4, 244)} fill="#ffffff" />
         {/* three bars: requirements covered, evidence behind them, apply now.
@@ -176,6 +188,7 @@ export function HeroIllustration({ className }: { className?: string }) {
           <text x={11} y={63.5} fontSize="3" fontWeight="600" fill="#ffffff">
             Apply now
           </text>
+        </g>
         </g>
 
         {/* ---- Right-side callout labels with leader lines ---- */}
