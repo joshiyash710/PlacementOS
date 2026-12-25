@@ -45,7 +45,11 @@ function TopBar({ signedOut }: { signedOut: boolean }) {
           PlacementOS
         </Link>
         {signedOut ? (
-          <nav aria-label="Account" className="flex items-center gap-3 text-sm">
+          <nav aria-label="Account" className="flex items-center gap-3 text-sm sm:gap-5">
+            {/* Anchor to a real on-page section only (honest nav — no invented routes). */}
+            <Link href="/#how-it-works" className="hidden font-medium text-ink sm:inline">
+              How it works
+            </Link>
             <Link href="/login" className="font-medium text-ink">
               Sign in
             </Link>
