@@ -17,8 +17,12 @@ const config: Config = {
       colors: {
         // Load-bearing palette
         cobalt: "var(--color-cobalt)",
+        "cobalt-700": "var(--color-cobalt-700)",
         navy: "var(--color-navy)",
+        "navy-ink": "var(--color-navy-ink)",
         "pale-blue": "var(--color-pale-blue)",
+        lavender: "var(--color-lavender)",
+        "lavender-50": "var(--color-lavender-50)",
         gold: "var(--color-gold)",
         white: "var(--color-white)",
         error: "var(--color-error)",
@@ -34,6 +38,7 @@ const config: Config = {
         ink: "var(--ink)",
         "ink-muted": "var(--ink-muted)",
         "on-brand": "var(--on-brand)",
+        "on-brand-muted": "var(--on-brand-muted)",
         "on-accent": "var(--on-accent)",
         line: "var(--border)",
         "line-strong": "var(--border-strong)",
@@ -45,7 +50,13 @@ const config: Config = {
       borderRadius: {
         DEFAULT: "var(--radius)",
         none: "0",
+        sm: "var(--radius-sm)",
+        card: "var(--radius-card)",
+        lg: "var(--radius-lg)",
         full: "9999px",
+      },
+      boxShadow: {
+        card: "var(--shadow-card)",
       },
     },
   },

@@ -12,10 +12,14 @@
 :root {
   /* Load-bearing palette (Constitution §8 hues; cobalt matches the locked art) */
   --color-cobalt: #1b37e0;
+  --color-cobalt-700: #1430b8; /* cobalt hover / pressed (spec §1) */
   --color-navy: #0a1a66;
+  --color-navy-ink: #0d1b4b; /* darkest text / terminal station (spec §1) */
   --color-gold: #ffc53d;
   --color-white: #ffffff;
   --color-pale-blue: #eaefff;
+  --color-lavender: #e8ecff; /* alias of --surface-muted (spec §1) */
+  --color-lavender-50: #f4f6ff; /* faintest tint (spec §1) */
 
   /* Semantic surfaces (light theme) */
   --surface: #ffffff; /* main content background */
@@ -30,17 +34,22 @@
   --ink: #27325c; /* body on light */
   --ink-muted: #5b6690; /* secondary text (≥4.5:1 on white) */
   --on-brand: #ffffff; /* text on cobalt / navy */
+  --on-brand-muted: rgba(255, 255, 255, 0.82); /* body on cobalt/navy (spec §1) */
   --on-accent: #0a1a66; /* text on gold */
 
   /* Lines + status */
   --border: #dbe1f7;
-  --border-strong: #b9c4ee;
+  --border-strong: #b9c4ee; /* --line-strong: emphasized borders (spec §1) */
   --color-error: #e5484d;
   --color-success: #2f9e6e;
 
-  /* Shape */
+  /* Shape (spec §3: buttons 8px, cards 14px, large feature cards 16px) */
   --radius: 10px;
-  --radius-sm: 8px;
+  --radius-sm: 8px; /* buttons */
+  --radius-card: 14px; /* cards */
+  --radius-lg: 16px; /* large feature cards (next-step, job card) */
+  --shadow-card: 0 1px 2px rgba(10, 26, 102, 0.06),
+    0 8px 24px rgba(10, 26, 102, 0.06);
 
   /* Font-family vars (populated by next/font in layout; fallbacks for tests) */
   --font-display: "Red Hat Display", system-ui, sans-serif;

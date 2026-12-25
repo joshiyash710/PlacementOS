@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/context/AuthProvider";
 
 interface NavItem {
@@ -36,30 +37,51 @@ function isActive(pathname: string | null, href: string): boolean {
   return pathname === href || (pathname?.startsWith(href + "/") ?? false);
 }
 
-/** Signed-out / public chrome: a slim light top bar. */
+/**
+ * Marketing top-nav links (PDF page 1). Each points to a real on-page section
+ * of the landing (honest nav — no invented routes), so they scroll into view
+ * and also work from other signed-out pages via the leading `/`.
+ */
+const MARKETING_LINKS = [
+  { href: "/#how-it-works", label: "Job scan" },
+  { href: "/#career-gps", label: "Career GPS" },
+  { href: "/#interviews", label: "Interviews" },
+  { href: "/#pricing", label: "Pricing" },
+] as const;
+
+/** Signed-out / public chrome: the cobalt marketing top-nav (spec §4.8). */
 function TopBar({ signedOut }: { signedOut: boolean }) {
   return (
-    <header className="border-b border-line bg-surface">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <Link href="/" className="font-display text-lg font-bold text-ink-strong">
+    <header className="bg-surface-brand text-on-brand">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4">
+        <Link href="/" className="font-display text-lg font-bold text-white">
           PlacementOS
         </Link>
         {signedOut ? (
-          <nav aria-label="Account" className="flex items-center gap-3 text-sm sm:gap-5">
-            {/* Anchor to a real on-page section only (honest nav — no invented routes). */}
-            <Link href="/#how-it-works" className="hidden font-medium text-ink sm:inline">
-              How it works
-            </Link>
-            <Link href="/login" className="font-medium text-ink">
-              Sign in
-            </Link>
-            <Link
-              href="/login"
-              className="rounded-[var(--radius-sm)] bg-cobalt px-4 py-2 font-semibold text-on-brand"
+          <>
+            <nav
+              aria-label="Primary"
+              className="hidden items-center gap-7 text-sm md:flex"
             >
-              Get started
-            </Link>
-          </nav>
+              {MARKETING_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className="font-medium text-on-brand-muted hover:text-white"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+            <nav aria-label="Account" className="flex items-center gap-4 text-sm">
+              <Link href="/login" className="font-medium text-white">
+                Sign in
+              </Link>
+              <Button href="/login" variant="ghost-on-brand" size="sm">
+                Get started
+              </Button>
+            </nav>
+          </>
         ) : null}
       </div>
     </header>
