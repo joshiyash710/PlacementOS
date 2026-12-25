@@ -119,8 +119,8 @@ export function TransitMap({ className }: { className?: string }) {
             ) : null}
             {s.kind === "here" ? (
               <>
-                {/* gold "you are here" node + soft halo */}
-                <circle cx={s.x} cy={s.y} r="16" fill="#ffc53d" fillOpacity="0.25" />
+                {/* gold "you are here" node + a softly pulsing halo */}
+                <circle cx={s.x} cy={s.y} r="16" fill="#ffc53d" fillOpacity="0.25" className="transit-here-halo" />
                 <circle cx={s.x} cy={s.y} r="10" fill="#ffc53d" stroke="#0a1a66" strokeWidth="2.5" />
               </>
             ) : null}

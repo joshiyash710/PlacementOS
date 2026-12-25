@@ -31,20 +31,26 @@ export interface CardProps
   extends Omit<ComponentPropsWithoutRef<"div">, "className"> {
   variant?: CardVariant;
   size?: CardSize;
+  /** Opt-in subtle hover lift (for interactive cards, e.g. pricing). */
+  hover?: boolean;
   className?: string;
   children: ReactNode;
 }
 
+const HOVER =
+  "transition-[transform,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(10,26,102,0.12)]";
+
 export function Card({
   variant = "surface",
   size = "default",
+  hover = false,
   className,
   children,
   ...rest
 }: CardProps) {
   return (
     <div
-      className={`${SIZE[size]} ${VARIANT[variant]} ${className ?? ""}`.trim()}
+      className={`${SIZE[size]} ${VARIANT[variant]} ${hover ? HOVER : ""} ${className ?? ""}`.trim()}
       {...rest}
     >
       {children}

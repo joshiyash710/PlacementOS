@@ -24,7 +24,12 @@ export type ButtonVariant =
 export type ButtonSize = "sm" | "md" | "lg";
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 rounded-sm font-text font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-cobalt disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex items-center justify-center gap-2 rounded-sm font-text font-semibold transition-[color,background-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-cobalt disabled:cursor-not-allowed disabled:opacity-60";
+
+// Subtle hover lift for the solid/outline buttons (not the inline `link`).
+// `motion-safe:` keeps reduced-motion users perfectly still.
+const LIFT =
+  "motion-safe:hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(10,26,102,0.18)]";
 
 const VARIANT: Record<ButtonVariant, string> = {
   "primary-gold":
@@ -63,9 +68,10 @@ type ButtonAsLink = CommonProps &
 export type ButtonProps = ButtonAsButton | ButtonAsLink;
 
 function classes(variant: ButtonVariant, size: ButtonSize, className?: string) {
-  // `link` carries no padding from SIZE (it is inline text).
+  // `link` carries no padding from SIZE (it is inline text) and no lift.
   const sizing = variant === "link" ? "" : SIZE[size];
-  return `${BASE} ${VARIANT[variant]} ${sizing} ${className ?? ""}`.trim();
+  const lift = variant === "link" ? "" : LIFT;
+  return `${BASE} ${VARIANT[variant]} ${sizing} ${lift} ${className ?? ""}`.trim();
 }
 
 export function Button(props: ButtonProps) {

@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Reveal } from "@/components/ui/Reveal";
 import { HeroIllustration } from "@/components/marketing/HeroIllustration";
 import { StatCard } from "@/components/marketing/StatCard";
 import { TransitMap } from "@/components/marketing/TransitMap";
@@ -279,7 +280,7 @@ export default function HomePage() {
           <h2 className="font-display text-4xl font-extrabold leading-[1.05] text-ink-strong">
             Honest by design.
           </h2>
-          <div className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <Reveal className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
             {HONEST.map((card) => (
               <div
                 key={card.title}
@@ -291,7 +292,7 @@ export default function HomePage() {
                 <p className="text-base text-ink-muted">{card.body}</p>
               </div>
             ))}
-          </div>
+          </Reveal>
         </div>
       </section>
 
@@ -301,7 +302,7 @@ export default function HomePage() {
           <h2 className="font-display text-4xl font-extrabold leading-[1.05] text-ink-strong">
             Start free.
           </h2>
-          <div className="mt-10 grid gap-6 lg:grid-cols-3">
+          <Reveal className="mt-10 grid gap-6 lg:grid-cols-3">
             {PRICING.map((plan) => {
               const featured = plan.featured;
               return (
@@ -309,6 +310,7 @@ export default function HomePage() {
                   key={plan.name}
                   variant={featured ? "brand" : "tint"}
                   size="feature"
+                  hover
                   className="flex flex-col gap-5 p-7"
                 >
                   <div className="flex flex-col gap-1">
@@ -368,7 +370,7 @@ export default function HomePage() {
                 </Card>
               );
             })}
-          </div>
+          </Reveal>
         </div>
       </section>
 
