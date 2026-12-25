@@ -86,10 +86,11 @@ describe("ConsentToggles (T-FE-2, spec §8.6 / FR-I1)", () => {
     // ON by default → cobalt, not gold.
     expect(mic.className).toContain("bg-cobalt");
     expect(mic.className).not.toContain("gold");
-    await user.click(mic); // turn OFF → navy
-    expect(mic.className).toContain("bg-navy");
+    await user.click(mic); // turn OFF → neutral track (not cobalt, not gold)
+    expect(mic.className).toContain("bg-line-strong");
+    expect(mic.className).not.toContain("bg-cobalt");
 
     const off = screen.getByRole("switch", { name: /keep a specific clip/i });
-    expect(off.className).toContain("bg-navy");
+    expect(off.className).toContain("bg-line-strong");
   });
 });

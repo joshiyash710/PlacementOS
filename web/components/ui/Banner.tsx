@@ -15,10 +15,10 @@ export interface BannerProps {
 // Calm, non-alarming notices (spec §8 uses these for reconnect / consent-off /
 // fallback messages). Gold is never used here — status color only.
 const VARIANT_STYLE: Record<BannerVariant, string> = {
-  info: "border-cobalt text-pale-blue",
-  success: "border-success text-pale-blue",
-  warning: "border-text-muted text-pale-blue",
-  error: "border-error text-pale-blue",
+  info: "border-cobalt text-ink",
+  success: "border-success text-ink",
+  warning: "border-line text-ink",
+  error: "border-error text-ink-strong",
 };
 
 export function Banner({
@@ -33,7 +33,7 @@ export function Banner({
     <div
       role={role}
       aria-live={variant === "error" ? "assertive" : "polite"}
-      className={`flex items-start justify-between gap-3 rounded border bg-bg-panel px-3 py-2 text-sm ${VARIANT_STYLE[variant]} ${className ?? ""}`}
+      className={`flex items-start justify-between gap-3 rounded-[var(--radius-sm)] border bg-surface-subtle px-3 py-2 text-sm ${VARIANT_STYLE[variant]} ${className ?? ""}`}
     >
       <div>{children}</div>
       {onDismiss ? (
@@ -41,7 +41,7 @@ export function Banner({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
-          className="shrink-0 rounded px-2 text-text-muted"
+          className="shrink-0 rounded px-2 text-ink-muted"
         >
           ×
         </button>

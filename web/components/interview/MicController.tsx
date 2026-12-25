@@ -141,7 +141,7 @@ export function MicController({
       >
         <span aria-hidden="true">●</span>
       </button>
-      <span className="text-xs text-text-muted">
+      <span className="text-xs text-ink-muted">
         {state === "uploading"
           ? "Transcribing…"
           : listening

@@ -40,7 +40,7 @@ function ElapsedTimer() {
   const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
   const ss = String(seconds % 60).padStart(2, "0");
   return (
-    <span aria-label="Elapsed time" className="font-display text-sm tabular-nums text-pale-blue">
+    <span aria-label="Elapsed time" className="font-display text-sm tabular-nums text-ink-strong">
       {mm}:{ss}
     </span>
   );
@@ -177,7 +177,7 @@ export function InterviewRoom({
     <div className="mx-auto flex min-h-screen max-w-2xl flex-col">
       {/* Header strip — at 390px the title hides; dots/timer/End stay. */}
       <header className="flex items-center justify-between gap-2 border-b border-bg-panel px-3 py-2">
-        <h1 className="hidden truncate font-display text-sm text-pale-blue sm:block">
+        <h1 className="hidden truncate font-display text-sm text-ink-strong sm:block">
           {title}
         </h1>
         {topicCount > 0 ? (
@@ -186,7 +186,7 @@ export function InterviewRoom({
               <li
                 key={i}
                 aria-hidden="true"
-                className={`h-2 w-2 rounded ${i === 0 ? "bg-cobalt" : "bg-navy"}`}
+                className={`h-2 w-2 rounded ${i === 0 ? "bg-cobalt" : "bg-surface-subtle"}`}
               />
             ))}
           </ol>
@@ -198,7 +198,7 @@ export function InterviewRoom({
             clientRef.current?.close();
             onEnd?.();
           }}
-          className="rounded bg-bg-panel px-3 py-1.5 text-sm text-pale-blue"
+          className="rounded bg-surface-subtle px-3 py-1.5 text-sm text-ink-strong"
         >
           End
         </button>
@@ -215,13 +215,13 @@ export function InterviewRoom({
         />
         <LiveTranscript entries={transcript} onRescore={handleRescore} />
         {closingText ? (
-          <p className="text-sm text-text-muted">{closingText}</p>
+          <p className="text-sm text-ink-muted">{closingText}</p>
         ) : null}
       </main>
 
       {/* Candidate controls */}
       <footer className="flex flex-col gap-2 border-t border-bg-panel px-3 py-3">
-        <p role="status" aria-live="polite" className="text-xs text-text-muted">
+        <p role="status" aria-live="polite" className="text-xs text-ink-muted">
           {statusText}
         </p>
         <div className="flex items-center gap-3">
@@ -245,7 +245,7 @@ export function InterviewRoom({
           >
             {typing ? "Hide typing" : "Type my answer"}
           </button>
-          <span className="ml-auto text-xs text-text-muted">
+          <span className="ml-auto text-xs text-ink-muted">
             {remaining === null ? "Remaining: Unknown" : `Remaining: ${remaining}`}
           </span>
         </div>

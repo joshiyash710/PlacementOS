@@ -55,9 +55,9 @@ export function TranscriptEntry({ entry, onRescore }: TranscriptEntryProps) {
   }
 
   return (
-    <li className="flex flex-col gap-1 rounded bg-bg-panel px-3 py-2">
+    <li className="flex flex-col gap-1 rounded bg-surface-subtle px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-text-muted">
+        <span className="text-xs text-ink-muted">
           {entry.speaker === "ai" ? "Interviewer" : "You"}
         </span>
         {canEdit && !editing ? (
@@ -84,7 +84,7 @@ export function TranscriptEntry({ entry, onRescore }: TranscriptEntryProps) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={3}
-            className="rounded bg-bg-deep px-3 py-2 text-sm text-pale-blue"
+            className="rounded bg-surface px-3 py-2 text-sm text-ink-strong"
           />
           <div className="flex items-center gap-3">
             <button
@@ -99,21 +99,21 @@ export function TranscriptEntry({ entry, onRescore }: TranscriptEntryProps) {
               type="button"
               onClick={save}
               disabled={draft.trim() === ""}
-              className="text-xs text-text-muted underline disabled:opacity-45"
+              className="text-xs text-ink-muted underline disabled:opacity-45"
             >
               Re-score with correction
             </button>
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="text-xs text-text-muted"
+              className="text-xs text-ink-muted"
             >
               Cancel
             </button>
           </div>
         </div>
       ) : (
-        <p className="text-sm text-pale-blue">{entry.text}</p>
+        <p className="text-sm text-ink-strong">{entry.text}</p>
       )}
 
       {savedToast ? (
@@ -126,14 +126,14 @@ export function TranscriptEntry({ entry, onRescore }: TranscriptEntryProps) {
         <div className="flex items-center gap-2">
           <span
             aria-label={rescoring ? "Re-scoring" : scoreChipLabel(entry.score)}
-            className="self-start rounded bg-navy px-2 py-0.5 text-xs text-pale-blue"
+            className="self-start rounded bg-surface-subtle px-2 py-0.5 text-xs text-ink-strong"
           >
             {rescoring || entry.score == null
               ? "Scoring…"
               : `${entry.score.toFixed(1)}/5`}
           </span>
           {entry.promptVersion ? (
-            <span className="text-[10px] text-text-muted-2">
+            <span className="text-[10px] text-ink-muted">
               scored by {entry.promptVersion}
             </span>
           ) : null}

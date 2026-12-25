@@ -116,7 +116,7 @@ export function SetupForm({
       }}
     >
       {/* Remaining-count with its source (Rule 2); Unknown when we don't know. */}
-      <p className="text-xs text-text-muted">
+      <p className="text-xs text-ink-muted">
         {remaining === null
           ? "Interviews remaining today: Unknown"
           : `Interviews remaining today: ${remaining}`}{" "}
@@ -124,7 +124,7 @@ export function SetupForm({
       </p>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="setup-github" className="text-sm text-pale-blue">
+        <label htmlFor="setup-github" className="text-sm text-ink-strong">
           GitHub username or repo URL
         </label>
         <input
@@ -133,17 +133,17 @@ export function SetupForm({
           value={github}
           onChange={(e) => setGithub(e.target.value)}
           placeholder="e.g. your-handle or github.com/you/project"
-          className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
+          className="rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted"
         />
         {githubFailed ? (
-          <span className="text-xs text-text-muted">
+          <span className="text-xs text-ink-muted">
             GitHub is optional — pasted notes are enough.
           </span>
         ) : null}
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="setup-paste" className="text-sm text-pale-blue">
+        <label htmlFor="setup-paste" className="text-sm text-ink-strong">
           Or paste notes about your project
         </label>
         <textarea
@@ -152,13 +152,13 @@ export function SetupForm({
           onChange={(e) => setPaste(e.target.value)}
           rows={4}
           placeholder="What you built, the tech you used, decisions you made…"
-          className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
+          className="rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted"
         />
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="setup-role" className="text-sm text-pale-blue">
-          Target role <span className="text-text-muted">(optional)</span>
+        <label htmlFor="setup-role" className="text-sm text-ink-strong">
+          Target role <span className="text-ink-muted">(optional)</span>
         </label>
         <input
           id="setup-role"
@@ -166,7 +166,7 @@ export function SetupForm({
           value={role}
           onChange={(e) => setRole(e.target.value)}
           placeholder="e.g. Backend Engineer"
-          className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
+          className="rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted"
         />
       </div>
 
@@ -206,7 +206,7 @@ export function SetupForm({
             Begin
           </button>
           {!hasGroundingSource ? (
-            <p className="text-xs text-text-muted">
+            <p className="text-xs text-ink-muted">
               Add your GitHub or paste project notes so every question is about
               your real work.
             </p>
