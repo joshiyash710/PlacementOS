@@ -31,6 +31,16 @@ export function HeroIllustration({ className }: { className?: string }) {
     return p.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   };
 
+  // Transform that lays flat (lx, ly) text onto an isometric TOP face at height
+  // `z`, origin (ox, oy). A glyph drawn horizontally in local space then runs
+  // down-right along the card's +x edge and shears onto the plane — the clean
+  // "text printed on the card" look from PDF page 1. Derivation: local (lx,ly)
+  // maps to iso(ox+lx, oy+ly, z), which is the affine matrix below.
+  const plane = (ox: number, oy: number, z: number) => {
+    const [e, f] = iso(ox, oy, z);
+    return `matrix(2,1,-2,1,${e.toFixed(1)},${f.toFixed(1)})`;
+  };
+
   const W = 70; // tile width in iso units
   const D = 70; // tile depth in iso units
 
@@ -41,7 +51,7 @@ export function HeroIllustration({ className }: { className?: string }) {
       className={className}
     >
       <svg
-        viewBox="0 10 640 510"
+        viewBox="174 -4 422 402"
         fill="none"
         aria-hidden="true"
         className="h-full w-full"
@@ -142,42 +152,31 @@ export function HeroIllustration({ className }: { className?: string }) {
         {/* ---- Layer 1 (top): the white job card ---- */}
         <polygon points={tile(2, 2, W - 4, D - 4, 232)} fill="#c9d3f5" />
         <polygon points={tile(2, 2, W - 4, D - 4, 244)} fill="#ffffff" />
-        {/* card content: heading + three bars */}
-        {(() => {
-          const [hx, hy] = iso(12, 12, 244);
-          return (
-            <>
-              <text x={hx} y={hy + 4} fontSize="11" fontWeight="700" fill="#0a1a66">
-                GenAI Engineer
-              </text>
-              <text x={hx} y={hy + 16} fontSize="7.5" fill="#5b6690">
-                Internship · Pune
-              </text>
-            </>
-          );
-        })()}
-        {/* three bars: requirements covered, evidence behind them, apply now */}
-        <polygon points={tile(10, 30, W - 20, 8, 244)} fill="#eaefff" />
-        <polygon points={tile(10, 42, W - 20, 8, 244)} fill="#eaefff" />
-        <polygon points={tile(10, 54, W - 20, 8, 244)} fill="#1b37e0" />
-        {(() => {
-          const [a, b] = iso(14, 34, 244);
-          const [c, d] = iso(14, 46, 244);
-          const [e, f] = iso(14, 58, 244);
-          return (
-            <>
-              <text x={a} y={b + 2} fontSize="6.5" fill="#5b6690">
-                Requirements covered
-              </text>
-              <text x={c} y={d + 2} fontSize="6.5" fill="#5b6690">
-                Evidence behind them
-              </text>
-              <text x={e} y={f + 2} fontSize="6.5" fontWeight="600" fill="#ffffff">
-                Apply now
-              </text>
-            </>
-          );
-        })()}
+        {/* three bars: requirements covered, evidence behind them, apply now.
+            Drawn as plane polygons so the labels (below) sit exactly on them. */}
+        <polygon points={tile(8, 30, W - 16, 10, 244)} fill="#eaefff" />
+        <polygon points={tile(8, 43, W - 16, 10, 244)} fill="#eaefff" />
+        <polygon points={tile(8, 56, W - 16, 10, 244)} fill="#1b37e0" />
+        {/* All card text lives in ONE group sheared onto the card's TOP plane, so
+            every line lies flat on the card face and reads along it — no overlap,
+            no floating horizontal text. Local coords; the matrix does the iso. */}
+        <g transform={plane(0, 0, 244)} fontFamily="sans-serif">
+          <text x={10} y={15} fontSize="4.2" fontWeight="700" fill="#0a1a66">
+            GenAI Engineer
+          </text>
+          <text x={10} y={22} fontSize="3" fill="#5b6690">
+            Internship · Pune
+          </text>
+          <text x={11} y={37.5} fontSize="3" fill="#5b6690">
+            Requirements covered
+          </text>
+          <text x={11} y={50.5} fontSize="3" fill="#5b6690">
+            Evidence behind them
+          </text>
+          <text x={11} y={63.5} fontSize="3" fontWeight="600" fill="#ffffff">
+            Apply now
+          </text>
+        </g>
 
         {/* ---- Right-side callout labels with leader lines ---- */}
         {(
@@ -189,7 +188,7 @@ export function HeroIllustration({ className }: { className?: string }) {
           ] as const
         ).map((lbl) => {
           const [ex, ey] = iso(W, 20, lbl.z);
-          const lineEndX = 520;
+          const lineEndX = 505;
           return (
             <g key={lbl.title}>
               <line x1={ex} y1={ey} x2={lineEndX} y2={ey} stroke="#ffffff" strokeOpacity="0.5" strokeWidth="1" strokeDasharray="3 4" />

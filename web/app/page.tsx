@@ -117,7 +117,7 @@ export default function HomePage() {
     <>
       {/* ───────────── (b) Hero — Cobalt band ───────────── */}
       <section className="bg-surface-brand text-on-brand">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 sm:py-24 lg:grid-cols-2 lg:gap-10">
+        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 sm:py-24 lg:grid-cols-[1fr_1.1fr] lg:gap-8">
           {/* Left: copy + actions (no eyebrow — PDF goes nav → H1 directly) */}
           <div>
             <h1 className="font-display text-[44px] font-extrabold leading-[1.02] sm:text-6xl lg:text-[72px]">
@@ -137,8 +137,9 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Right: the signature isometric illustration (~50% width) */}
-          <HeroIllustration className="mx-auto w-full max-w-md lg:max-w-none" />
+          {/* Right: the signature isometric illustration — sized to balance the
+              big headline (slightly wider column + full-bleed on large screens). */}
+          <HeroIllustration className="mx-auto w-full max-w-lg lg:max-w-none lg:scale-105" />
         </div>
       </section>
 

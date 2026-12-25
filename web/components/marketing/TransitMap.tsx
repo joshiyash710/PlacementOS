@@ -87,21 +87,24 @@ export function TransitMap({ className }: { className?: string }) {
           apply
         </text>
 
-        {/* ---- OS and networks interchange (to-do ring) ---- */}
+        {/* ---- OS and networks interchange (to-do ring) ----
+             Labels stacked ABOVE the node (node top is y-9=91), right-anchored to
+             end left of the node so neither label crosses the ring. */}
         <circle cx={OS_STATION.x} cy={OS_STATION.y} r="9" fill="#ffffff" stroke={LINE_NAVY} strokeWidth="3" />
-        <text x={OS_STATION.x - 16} y={OS_STATION.y - 16} textAnchor="middle" fontSize="12" fontWeight="700" fill="#0a1a66">
+        <text x={OS_STATION.x - 14} y={OS_STATION.y - 36} textAnchor="end" fontSize="12" fontWeight="700" fill="#0a1a66">
           OS and networks
         </text>
-        <text x={OS_STATION.x - 16} y={OS_STATION.y - 2} textAnchor="middle" fontSize="10.5" fill="#5b6690">
+        <text x={OS_STATION.x - 14} y={OS_STATION.y - 22} textAnchor="end" fontSize="10.5" fill="#5b6690">
           Revise by 16 Dec
         </text>
 
-        {/* ---- Terminal ring: target role ---- */}
+        {/* ---- Terminal ring: target role ----
+             Labels sit ABOVE the ring (ring top is y-12=88) with a clear gap. */}
         <circle cx={TARGET.x} cy={TARGET.y} r="12" fill="#ffffff" stroke="#0d1b4b" strokeWidth="4" />
-        <text x={TARGET.x} y={TARGET.y - 22} textAnchor="middle" fontSize="15" fontWeight="800" fill="#0d1b4b">
+        <text x={TARGET.x} y={TARGET.y - 34} textAnchor="middle" fontSize="15" fontWeight="800" fill="#0d1b4b">
           GenAI Engineer
         </text>
-        <text x={TARGET.x} y={TARGET.y - 8} textAnchor="middle" fontSize="11" fill="#5b6690">
+        <text x={TARGET.x} y={TARGET.y - 20} textAnchor="middle" fontSize="11" fill="#5b6690">
           Your target role
         </text>
 
@@ -145,15 +148,10 @@ export function TransitMap({ className }: { className?: string }) {
             </text>
           </g>
         ))}
-
-        {/* ---- "You are here" callout anchored to the gold Docker node ---- */}
-        <g>
-          <line x1="250" y1="234" x2="250" y2="206" stroke="#0a1a66" strokeWidth="1.5" strokeDasharray="3 3" />
-          <rect x="196" y="182" width="108" height="24" rx="6" fill="#0a1a66" />
-          <text x="250" y="198" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#ffc53d">
-            You are here
-          </text>
-        </g>
+        {/* The gold Docker node's "You are here" shows once, as its status label
+            below the node (bold cobalt) — consistent with every other station's
+            skill-above / status-below pattern. The old duplicate navy callout box
+            was removed. */}
       </svg>
     </div>
   );
