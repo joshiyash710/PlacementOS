@@ -98,17 +98,41 @@ describe("signUp (T-AUTH-1)", () => {
         error: null,
       })),
     });
-    const data = await signUp("a@b.co", "pw", client);
+    const data = await signUp("a@b.co", "pw", undefined, client);
     // Caller shows the "check your email" state; no session yet, no throw.
     expect(data.session).toBeNull();
     expect(data.user).toEqual({ id: "u1" });
+  });
+
+  it("passes the full name as Supabase user metadata (full_name)", async () => {
+    const signUpMock = jest.fn(async () => ({
+      data: { session: null, user: { id: "u1" } },
+      error: null,
+    }));
+    const client = fakeClient({ signUp: signUpMock });
+    await signUp("a@b.co", "pw", "Ada Lovelace", client);
+    expect(signUpMock).toHaveBeenCalledWith({
+      email: "a@b.co",
+      password: "pw",
+      options: { data: { full_name: "Ada Lovelace" } },
+    });
+  });
+
+  it("omits the options block when no full name is given", async () => {
+    const signUpMock = jest.fn(async () => ({
+      data: { session: null, user: { id: "u1" } },
+      error: null,
+    }));
+    const client = fakeClient({ signUp: signUpMock });
+    await signUp("a@b.co", "pw", undefined, client);
+    expect(signUpMock).toHaveBeenCalledWith({ email: "a@b.co", password: "pw" });
   });
 
   it("maps a sign-up error to an AuthError", async () => {
     const client = fakeClient({
       signUp: jest.fn(async () => ({ data: {}, error: { message: "boom" } })),
     });
-    await expect(signUp("a@b.co", "pw", client)).rejects.toBeInstanceOf(AuthError);
+    await expect(signUp("a@b.co", "pw", undefined, client)).rejects.toBeInstanceOf(AuthError);
   });
 });
 

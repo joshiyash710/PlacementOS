@@ -32,7 +32,7 @@ export interface AuthContextValue {
   accessToken: string | null;
   status: AuthStatus;
   signIn: (email: string, password: string) => Promise<AuthData>;
-  signUp: (email: string, password: string) => Promise<AuthData>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<AuthData>;
   signOut: () => Promise<void>;
 }
 
@@ -69,7 +69,8 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
     [getClient],
   );
   const signUp = useCallback(
-    (email: string, password: string) => libSignUp(email, password, getClient()),
+    (email: string, password: string, fullName?: string) =>
+      libSignUp(email, password, fullName, getClient()),
     [getClient],
   );
 

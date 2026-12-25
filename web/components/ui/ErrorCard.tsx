@@ -30,16 +30,16 @@ export function ErrorCard({
   return (
     <div
       role="alert"
-      className={`flex flex-col gap-2 rounded border border-error bg-bg-panel px-4 py-4 ${className ?? ""}`}
+      className={`flex flex-col gap-2 rounded-[var(--radius)] border border-error bg-surface-subtle px-4 py-4 ${className ?? ""}`}
     >
       <p className="font-display text-base text-error">{title}</p>
-      {message ? <p className="text-sm text-pale-blue">{message}</p> : null}
-      {source ? <p className="text-xs text-text-muted">{source}</p> : null}
+      {message ? <p className="text-sm text-ink">{message}</p> : null}
+      {source ? <p className="text-xs text-ink-muted">{source}</p> : null}
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1 self-start rounded bg-cobalt px-3 py-2 text-sm text-white"
+          className="mt-1 self-start rounded-[var(--radius-sm)] bg-cobalt px-3 py-2 text-sm text-on-brand"
         >
           {retryLabel}
         </button>

@@ -8,28 +8,34 @@ import { EmptyState } from "../EmptyState";
 import { ErrorCard } from "../ErrorCard";
 import { Banner } from "../Banner";
 
-describe("design tokens (T-FE-1)", () => {
+describe("design tokens (locked command-center design)", () => {
   const tokens = readFileSync(join(process.cwd(), "styles/tokens.css"), "utf8");
 
-  it("declares the five Constitution §8 load-bearing colors", () => {
-    expect(tokens).toContain("--color-cobalt: #1532c8");
+  it("declares the load-bearing palette (Cobalt / Navy / Gold / White)", () => {
+    expect(tokens).toContain("--color-cobalt: #1b37e0");
     expect(tokens).toContain("--color-navy: #0a1a66");
-    expect(tokens).toContain("--color-pale-blue: #eaefff");
     expect(tokens).toContain("--color-gold: #ffc53d");
     expect(tokens).toContain("--color-white: #ffffff");
   });
 
-  it("declares the six ratified OQ-I tokens", () => {
-    expect(tokens).toContain("--color-error: #ff6b6b");
-    expect(tokens).toContain("--color-success: #36c18b");
-    expect(tokens).toContain("--bg-deep: #070b1e");
-    expect(tokens).toContain("--bg-panel: #111a3d");
-    expect(tokens).toContain("--text-muted: #9aa6d6");
-    expect(tokens).toContain("--text-muted-2: #6c78a8");
+  it("declares the semantic light-theme surfaces", () => {
+    expect(tokens).toContain("--surface: #ffffff");
+    expect(tokens).toContain("--surface-muted: #e8ecff");
+    expect(tokens).toContain("--surface-brand: var(--color-cobalt)");
+    expect(tokens).toContain("--surface-accent: var(--color-gold)");
   });
 
-  it("uses 4px corners", () => {
-    expect(tokens).toContain("--radius: 4px");
+  it("declares ink + status tokens", () => {
+    expect(tokens).toContain("--ink-strong: #0a1a66");
+    expect(tokens).toContain("--on-brand: #ffffff");
+    expect(tokens).toContain("--on-accent: #0a1a66");
+    expect(tokens).toContain("--color-error:");
+    expect(tokens).toContain("--color-success:");
+  });
+
+  it("uses the locked corner radii", () => {
+    expect(tokens).toContain("--radius: 10px");
+    expect(tokens).toContain("--radius-sm: 8px");
   });
 
   it("suppresses animation under prefers-reduced-motion", () => {

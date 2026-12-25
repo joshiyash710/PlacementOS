@@ -26,7 +26,7 @@ const DIMENSIONS: ReadonlyArray<readonly [keyof AnswerReport["scores"], string]>
 
 function Provenance({ report }: { report: InterviewReport }) {
   return (
-    <p className="text-xs text-text-muted-2">
+    <p className="text-xs text-ink-muted">
       Scored by {report.prompt_version} · rules {report.rules_version}
     </p>
   );
@@ -34,9 +34,9 @@ function Provenance({ report }: { report: InterviewReport }) {
 
 function AnswerCard({ answer }: { answer: AnswerReport }) {
   return (
-    <article className="flex flex-col gap-2 rounded bg-bg-panel px-4 py-3">
-      <h3 className="font-display text-sm text-pale-blue">{answer.question}</h3>
-      <p className="text-sm text-text-muted">{answer.answer}</p>
+    <article className="flex flex-col gap-2 rounded bg-surface-subtle px-4 py-3">
+      <h3 className="font-display text-sm text-ink-strong">{answer.question}</h3>
+      <p className="text-sm text-ink-muted">{answer.answer}</p>
 
       <dl className="flex flex-col gap-2">
         {DIMENSIONS.map(([key, label]) => {
@@ -44,10 +44,10 @@ function AnswerCard({ answer }: { answer: AnswerReport }) {
           const quote = answer.quotes?.[key] ?? null;
           return (
             <div key={key} className="flex flex-col gap-0.5">
-              <dt className="text-xs text-pale-blue">
+              <dt className="text-xs text-ink-strong">
                 {label}: {score == null ? "Unknown" : `${score}/5`}
               </dt>
-              <dd className="text-xs text-text-muted">
+              <dd className="text-xs text-ink-muted">
                 {quote
                   ? `“${quote}”`
                   : "No supporting quote — not scored (Unknown)."}
@@ -58,12 +58,12 @@ function AnswerCard({ answer }: { answer: AnswerReport }) {
       </dl>
 
       {answer.scores.weighted != null ? (
-        <p className="text-xs text-pale-blue">
+        <p className="text-xs text-ink-strong">
           Weighted score: {answer.scores.weighted.toFixed(1)}/5
         </p>
       ) : null}
       {answer.verdict ? (
-        <p className="text-xs text-text-muted">{answer.verdict}</p>
+        <p className="text-xs text-ink-muted">{answer.verdict}</p>
       ) : null}
     </article>
   );
@@ -75,20 +75,20 @@ export function ReportView({ report }: ReportViewProps) {
   return (
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h1 className="font-display text-xl text-pale-blue">Your interview report</h1>
-        <p className="text-sm text-text-muted">
+        <h1 className="font-display text-xl text-ink-strong">Your interview report</h1>
+        <p className="text-sm text-ink-muted">
           Scores are backed by quotes from your answers. There are no hiring odds
           here — only what you showed.
         </p>
       </header>
 
       {zeroAnswers ? (
-        <section className="flex flex-col gap-2 rounded bg-bg-panel px-4 py-3">
-          <p className="text-sm text-pale-blue">
+        <section className="flex flex-col gap-2 rounded bg-surface-subtle px-4 py-3">
+          <p className="text-sm text-ink-strong">
             This interview was too short to assess.
           </p>
           {report.closing_text ? (
-            <p className="text-sm text-text-muted">{report.closing_text}</p>
+            <p className="text-sm text-ink-muted">{report.closing_text}</p>
           ) : null}
         </section>
       ) : (
@@ -101,11 +101,11 @@ export function ReportView({ report }: ReportViewProps) {
 
       {report.skill_updates.length > 0 ? (
         <section aria-label="Skill updates" className="flex flex-col gap-2">
-          <h2 className="font-display text-sm text-pale-blue">Skill updates</h2>
+          <h2 className="font-display text-sm text-ink-strong">Skill updates</h2>
           <ul className="flex flex-col gap-1">
             {report.skill_updates.map((update) => (
-              <li key={update.skill} className="text-xs text-text-muted">
-                <span className="text-pale-blue">{update.skill}</span>:{" "}
+              <li key={update.skill} className="text-xs text-ink-muted">
+                <span className="text-ink-strong">{update.skill}</span>:{" "}
                 {update.old_status ?? "Unknown"} → {update.new_status ?? "Unknown"}
                 {update.date ? ` (${update.date})` : ""} · rules {update.rules_version}
               </li>
@@ -115,7 +115,7 @@ export function ReportView({ report }: ReportViewProps) {
       ) : null}
 
       {!zeroAnswers && report.closing_text ? (
-        <p className="text-sm text-text-muted">{report.closing_text}</p>
+        <p className="text-sm text-ink-muted">{report.closing_text}</p>
       ) : null}
 
       <Provenance report={report} />

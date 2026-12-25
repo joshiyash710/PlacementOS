@@ -22,12 +22,16 @@ function LoginInner() {
   const redirectTo = safeRedirect(useSearchParams().get("redirect"));
 
   return (
-    <main className="mx-auto flex min-h-[70vh] w-full max-w-sm flex-col justify-center gap-6 px-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-lg font-semibold text-pale-blue">Sign in to PlacementOS</h1>
-        <p className="text-sm text-text-muted">Prove what you can really do.</p>
+    <main className="flex min-h-[80vh] items-center justify-center bg-surface-muted px-4 py-12">
+      <div className="w-full max-w-sm rounded-[var(--radius)] border border-line bg-surface p-8 shadow-sm">
+        <div className="flex flex-col gap-1">
+          <h1 className="font-display text-xl font-bold text-ink-strong">Welcome to PlacementOS</h1>
+          <p className="text-sm text-ink-muted">Prove what you can really do.</p>
+        </div>
+        <div className="mt-6">
+          <LoginForm onSignedIn={() => router.replace(redirectTo)} />
+        </div>
       </div>
-      <LoginForm onSignedIn={() => router.replace(redirectTo)} />
     </main>
   );
 }

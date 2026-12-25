@@ -56,17 +56,66 @@ describe("LoginForm (T-AUTH-4)", () => {
     await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
   });
 
-  it("toggles to sign-up and calls signUp instead", async () => {
+  it("switches to the Sign up tab and calls signUp instead", async () => {
     const user = userEvent.setup();
     const { signUpFn, signInFn } = setup();
 
-    await user.click(screen.getByRole("button", { name: /create an account|sign up/i }));
+    await user.click(screen.getByRole("tab", { name: /sign up/i }));
+    await user.type(screen.getByLabelText(/full name/i), "Ada Lovelace");
     await user.type(screen.getByLabelText(/email/i), "new@b.co");
-    await user.type(screen.getByLabelText(/password/i), "secret");
-    await user.click(screen.getByRole("button", { name: /^create account$|^sign up$/i }));
+    await user.type(screen.getByLabelText(/^password$/i), "secret");
+    await user.type(screen.getByLabelText(/confirm password/i), "secret");
+    await user.click(screen.getByRole("button", { name: /^create account$/i }));
 
-    expect(signUpFn).toHaveBeenCalledWith("new@b.co", "secret");
+    expect(signUpFn).toHaveBeenCalledWith("new@b.co", "secret", "Ada Lovelace");
     expect(signInFn).not.toHaveBeenCalled();
+  });
+
+  it("switches back to the Sign in tab (round trip)", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("tab", { name: /sign up/i }));
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /sign in/i }));
+    // Full name / confirm fields are gone in sign-in mode.
+    expect(screen.queryByLabelText(/full name/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/confirm password/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^sign in$/i })).toBeInTheDocument();
+  });
+
+  it("requires full name before sign-up submit is enabled", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("tab", { name: /sign up/i }));
+    const submit = screen.getByRole("button", { name: /^create account$/i });
+
+    await user.type(screen.getByLabelText(/email/i), "new@b.co");
+    await user.type(screen.getByLabelText(/^password$/i), "secret");
+    await user.type(screen.getByLabelText(/confirm password/i), "secret");
+    // Still disabled — full name is empty.
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/full name/i), "Ada");
+    expect(submit).toBeEnabled();
+  });
+
+  it("blocks sign-up with a role=alert error when passwords don't match", async () => {
+    const user = userEvent.setup();
+    const { signUpFn } = setup();
+
+    await user.click(screen.getByRole("tab", { name: /sign up/i }));
+    await user.type(screen.getByLabelText(/full name/i), "Ada Lovelace");
+    await user.type(screen.getByLabelText(/email/i), "new@b.co");
+    await user.type(screen.getByLabelText(/^password$/i), "secret1");
+    await user.type(screen.getByLabelText(/confirm password/i), "secret2");
+    await user.click(screen.getByRole("button", { name: /^create account$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/passwords don't match/i);
+    expect(signUpFn).not.toHaveBeenCalled();
   });
 
   it("shows the non-leaky §16 error (role=alert) and moves focus to it", async () => {
@@ -93,10 +142,12 @@ describe("LoginForm (T-AUTH-4)", () => {
     );
     const { onSignedIn } = setup({ signUpFn });
 
-    await user.click(screen.getByRole("button", { name: /create an account|sign up/i }));
+    await user.click(screen.getByRole("tab", { name: /sign up/i }));
+    await user.type(screen.getByLabelText(/full name/i), "Ada Lovelace");
     await user.type(screen.getByLabelText(/email/i), "new@b.co");
-    await user.type(screen.getByLabelText(/password/i), "secret");
-    await user.click(screen.getByRole("button", { name: /^create account$|^sign up$/i }));
+    await user.type(screen.getByLabelText(/^password$/i), "secret");
+    await user.type(screen.getByLabelText(/confirm password/i), "secret");
+    await user.click(screen.getByRole("button", { name: /^create account$/i }));
 
     expect(await screen.findByText(/confirmation link/i)).toHaveTextContent("new@b.co");
     expect(onSignedIn).not.toHaveBeenCalled();

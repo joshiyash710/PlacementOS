@@ -21,11 +21,11 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <div
-      className={`flex flex-col items-center gap-2 rounded bg-bg-panel px-4 py-6 text-center ${className ?? ""}`}
+      className={`flex flex-col items-center gap-2 rounded-[var(--radius)] bg-surface-subtle px-4 py-6 text-center ${className ?? ""}`}
     >
-      <p className="font-display text-base text-pale-blue">{title}</p>
+      <p className="font-display text-base text-ink-strong">{title}</p>
       {description ? (
-        <p className="text-sm text-text-muted">{description}</p>
+        <p className="text-sm text-ink-muted">{description}</p>
       ) : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>

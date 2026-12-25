@@ -60,7 +60,7 @@ export function CoachingSheet({
   return (
     <section aria-label="Coaching prep sheet" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-sm text-pale-blue">Private coaching</h2>
+        <h2 className="font-display text-sm text-ink-strong">Private coaching</h2>
         {phase !== "loading" ? (
           <button
             type="button"
@@ -89,23 +89,23 @@ export function CoachingSheet({
       {phase === "ready" && sheet ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <h3 className="font-display text-sm text-pale-blue">
+            <h3 className="font-display text-sm text-ink-strong">
               Suggested introduction
             </h3>
-            <p className="text-sm text-text-muted">{sheet.introduction}</p>
+            <p className="text-sm text-ink-muted">{sheet.introduction}</p>
           </div>
 
           {sheet.coaching.map((item, index) => (
             <article
               key={`${index}-${item.question}`}
-              className="flex flex-col gap-2 rounded bg-bg-panel px-3 py-3"
+              className="flex flex-col gap-2 rounded bg-surface-subtle px-3 py-3"
             >
-              <h3 className="font-display text-sm text-pale-blue">{item.question}</h3>
+              <h3 className="font-display text-sm text-ink-strong">{item.question}</h3>
 
               {item.model_answer_covers.length > 0 ? (
                 <div className="flex flex-col gap-1">
-                  <span className="text-xs text-pale-blue">A strong answer covers</span>
-                  <ul className="list-disc pl-5 text-xs text-text-muted">
+                  <span className="text-xs text-ink-strong">A strong answer covers</span>
+                  <ul className="list-disc pl-5 text-xs text-ink-muted">
                     {item.model_answer_covers.map((point, i) => (
                       <li key={i}>{point}</li>
                     ))}
@@ -115,8 +115,8 @@ export function CoachingSheet({
 
               {item.improvements.length > 0 ? (
                 <div className="flex flex-col gap-1">
-                  <span className="text-xs text-pale-blue">What to improve</span>
-                  <ul className="list-disc pl-5 text-xs text-text-muted">
+                  <span className="text-xs text-ink-strong">What to improve</span>
+                  <ul className="list-disc pl-5 text-xs text-ink-muted">
                     {item.improvements.map((point, i) => (
                       <li key={i}>{point}</li>
                     ))}
@@ -124,8 +124,8 @@ export function CoachingSheet({
                 </div>
               ) : null}
 
-              <p className="text-xs text-text-muted">
-                <span className="text-pale-blue">Practice:</span> {item.practice}
+              <p className="text-xs text-ink-muted">
+                <span className="text-ink-strong">Practice:</span> {item.practice}
               </p>
             </article>
           ))}

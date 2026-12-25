@@ -86,15 +86,15 @@ export function GitHubCheck({
   return (
     <section className={`flex flex-col gap-4 ${className ?? ""}`}>
       <header className="flex flex-col gap-1">
-        <h1 className="font-display text-xl text-pale-blue">Check your GitHub</h1>
-        <p className="text-sm text-text-muted">
+        <h1 className="font-display text-xl text-ink-strong">Check your GitHub</h1>
+        <p className="text-sm text-ink-muted">
           We read your public, non-fork repositories (forks skipped) to find skills your
           code demonstrates. Read-only — we never write to your repos.
         </p>
       </header>
 
       <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm text-pale-blue">
+        <label className="flex flex-col gap-1 text-sm text-ink-strong">
           GitHub username or profile URL
           <input
             type="text"
@@ -102,16 +102,16 @@ export function GitHubCheck({
             onChange={(e) => setUsername(e.target.value)}
             placeholder="e.g. your-username"
             autoComplete="off"
-            className="rounded bg-bg-panel px-3 py-2 text-pale-blue outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pale-blue"
+            className="rounded bg-surface-subtle px-3 py-2 text-ink-strong outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt"
           />
         </label>
 
-        <div className="flex w-full items-start justify-between gap-3 rounded bg-bg-panel px-3 py-3">
+        <div className="flex w-full items-start justify-between gap-3 rounded bg-surface-subtle px-3 py-3">
           <div className="flex flex-col gap-1">
-            <span id="github-scan-consent-label" className="text-sm text-pale-blue">
+            <span id="github-scan-consent-label" className="text-sm text-ink-strong">
               Scan my public GitHub
             </span>
-            <span id={descId} className="text-xs text-text-muted">
+            <span id={descId} className="text-xs text-ink-muted">
               Read-only, public repos only. We store what we read. We take the account
               on your word — we don&apos;t yet verify that you own it.
             </span>
@@ -123,8 +123,8 @@ export function GitHubCheck({
             aria-labelledby="github-scan-consent-label"
             aria-describedby={descId}
             onClick={() => setConsent((c) => !c)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pale-blue ${
-              consent ? "bg-cobalt" : "bg-navy"
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt ${
+              consent ? "bg-cobalt" : "bg-line-strong"
             }`}
           >
             <span
@@ -140,7 +140,7 @@ export function GitHubCheck({
           type="button"
           onClick={handleScan}
           disabled={!canScan}
-          className="self-start rounded bg-cobalt px-4 py-2 text-sm text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pale-blue"
+          className="self-start rounded bg-cobalt px-4 py-2 text-sm text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt"
         >
           Scan
         </button>
@@ -200,19 +200,19 @@ function Results({
 
       <ul className="flex flex-col gap-2">
         {result.skills.map((s) => (
-          <li key={s.skill} className="flex flex-col gap-1 rounded bg-bg-panel px-3 py-3">
+          <li key={s.skill} className="flex flex-col gap-1 rounded bg-surface-subtle px-3 py-3">
             <div className="flex items-center gap-2">
-              <span className="text-sm text-pale-blue">{s.skill}</span>
-              <span className="rounded bg-navy px-2 py-0.5 text-xs text-pale-blue">
+              <span className="text-sm text-ink-strong">{s.skill}</span>
+              <span className="rounded bg-surface-subtle px-2 py-0.5 text-xs text-ink-strong">
                 Demonstrated
               </span>
-              <span className="text-xs text-text-muted">
+              <span className="text-xs text-ink-muted">
                 unverified — Verify in an interview
               </span>
             </div>
             <ul className="flex flex-col gap-0.5">
               {s.evidence.map((e, i) => (
-                <li key={`${e.repo}-${i}`} className="text-xs text-text-muted">
+                <li key={`${e.repo}-${i}`} className="text-xs text-ink-muted">
                   seen in {e.repo} ({e.detail})
                 </li>
               ))}
@@ -224,7 +224,7 @@ function Results({
       <button
         type="button"
         onClick={onDelete}
-        className="self-start text-xs text-text-muted underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pale-blue"
+        className="self-start text-xs text-ink-muted underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt"
       >
         Remove my GitHub data
       </button>

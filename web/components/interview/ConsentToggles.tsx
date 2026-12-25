@@ -56,7 +56,7 @@ export interface ConsentTogglesProps {
 export function ConsentToggles({ value, onChange, className }: ConsentTogglesProps) {
   return (
     <fieldset className={`flex flex-col gap-3 border-0 p-0 ${className ?? ""}`}>
-      <legend className="mb-1 font-display text-sm text-pale-blue">
+      <legend className="mb-1 font-display text-sm text-ink-strong">
         You control your data. Change any of these any time.
       </legend>
 
@@ -68,13 +68,13 @@ export function ConsentToggles({ value, onChange, className }: ConsentTogglesPro
           return (
             <li
               key={opt.scope}
-              className="flex w-full items-start justify-between gap-3 rounded bg-bg-panel px-3 py-3"
+              className="flex w-full items-start justify-between gap-3 rounded bg-surface-subtle px-3 py-3"
             >
               <div className="flex flex-col gap-1">
-                <span id={labelId} className="text-sm text-pale-blue">
+                <span id={labelId} className="text-sm text-ink-strong">
                   {opt.label}
                 </span>
-                <span id={descId} className="text-xs text-text-muted">
+                <span id={descId} className="text-xs text-ink-muted">
                   {opt.description}
                 </span>
               </div>
@@ -86,8 +86,8 @@ export function ConsentToggles({ value, onChange, className }: ConsentTogglesPro
                 aria-labelledby={labelId}
                 aria-describedby={descId}
                 onClick={() => onChange({ ...value, [opt.scope]: !on })}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pale-blue ${
-                  on ? "bg-cobalt" : "bg-navy"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt ${
+                  on ? "bg-cobalt" : "bg-line-strong"
                 }`}
               >
                 <span

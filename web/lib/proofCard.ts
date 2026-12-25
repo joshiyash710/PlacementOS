@@ -121,7 +121,7 @@ export function buildStandaloneCardHtml(card: PublicCard): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>${escapeHtml(card.display_label)} — Proof Card</title>
-<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;color:#0a1a66}h1{color:#1532c8}blockquote{border-left:3px solid #1532c8;margin:0;padding-left:1rem;color:#333}small{color:#666}</style>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;color:#0a1a66}h1{color:#1b37e0}blockquote{border-left:3px solid #1b37e0;margin:0;padding-left:1rem;color:#333}small{color:#666}</style>
 </head>
 <body>
 <h1>${escapeHtml(card.display_label)}</h1>

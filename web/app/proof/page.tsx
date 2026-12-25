@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function ProofCardPage() {
   return (
-    <main className="min-h-screen bg-bg-deep">
+    <main className="min-h-screen bg-surface">
       <Suspense fallback={null}>
         <ProofClient />
       </Suspense>

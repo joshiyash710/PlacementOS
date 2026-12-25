@@ -39,13 +39,13 @@ export function EquipmentCheck({
       aria-labelledby="equipment-heading"
       className={`flex flex-col gap-2 ${className ?? ""}`}
     >
-      <h2 id="equipment-heading" className="font-display text-sm text-pale-blue">
+      <h2 id="equipment-heading" className="font-display text-sm text-ink-strong">
         Equipment check
       </h2>
 
-      <div className="flex items-center justify-between gap-3 rounded bg-bg-panel px-3 py-2">
+      <div className="flex items-center justify-between gap-3 rounded bg-surface-subtle px-3 py-2">
         <span
-          className={`text-sm ${mic === "blocked" ? "text-text-muted" : "text-pale-blue"}`}
+          className={`text-sm ${mic === "blocked" ? "text-ink-muted" : "text-ink-strong"}`}
         >
           {MIC_LABEL[mic]}
         </span>

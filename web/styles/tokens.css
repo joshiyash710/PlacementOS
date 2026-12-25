@@ -1,35 +1,55 @@
 /*
- * PlacementOS design tokens (T-FE-1).
+ * PlacementOS design tokens — aligned to the locked "command center" design
+ * (owner-provided PDF, 2026-12-25). The system is a LIGHT theme:
+ *   - white / pale-lavender content surfaces,
+ *   - Cobalt + deep Navy used as FILLED panels (hero blocks, sidebar, footer),
+ *   - Gold (#FFC53D) as the bold accent for THE primary action and for
+ *     gap/attention markers (Prepare first, Needs improvement, "you are here") —
+ *     still "primary action / gap only", never decoration (Constitution §8).
  *
- * Two groups, both ratified for the ai-interview frontend:
- *  1. The five Constitution §8 load-bearing colors (Cobalt / Navy / Pale-blue /
- *     Gold / White). Gold is reserved for the single primary action or a gap
- *     indicator (incl. the active mic ring, OQ-J) — never decoration.
- *  2. The six OQ-I tokens (error/success/depth/panel/muted) ratified by the
- *     owner 2026-12-20 (review.md "Phase 4 frontend kickoff"). The borderline
- *     --text-muted (#9AA6D6 on --bg-panel ≈ 4.6:1) passes §17's ≥4.5:1.
- *
- * 4px corners everywhere (--radius). Red Hat Display/Text are wired via
- * next/font in app/layout.tsx, which sets --font-display / --font-text.
+ * Red Hat Display (headings) / Red Hat Text (body) via next/font in layout.
  */
 :root {
-  /* Constitution §8 — load-bearing palette */
-  --color-cobalt: #1532c8;
+  /* Load-bearing palette (Constitution §8 hues; cobalt matches the locked art) */
+  --color-cobalt: #1b37e0;
+  --color-cobalt-700: #1430b8; /* cobalt hover / pressed (spec §1) */
   --color-navy: #0a1a66;
-  --color-pale-blue: #eaefff;
+  --color-navy-ink: #0d1b4b; /* darkest text / terminal station (spec §1) */
   --color-gold: #ffc53d;
   --color-white: #ffffff;
+  --color-pale-blue: #eaefff;
+  --color-lavender: #e8ecff; /* alias of --surface-muted (spec §1) */
+  --color-lavender-50: #f4f6ff; /* faintest tint (spec §1) */
 
-  /* OQ-I — ratified extension tokens (status + depth) */
-  --color-error: #ff6b6b;
-  --color-success: #36c18b;
-  --bg-deep: #070b1e;
-  --bg-panel: #111a3d;
-  --text-muted: #9aa6d6;
-  --text-muted-2: #6c78a8;
+  /* Semantic surfaces (light theme) */
+  --surface: #ffffff; /* main content background */
+  --surface-subtle: #f4f6ff; /* faint lavender cards / rows */
+  --surface-muted: #e8ecff; /* lavender section background */
+  --surface-brand: var(--color-cobalt); /* filled hero / primary panels */
+  --surface-brand-deep: var(--color-navy); /* deep panels / footer / rails */
+  --surface-accent: var(--color-gold); /* gold callouts */
 
-  /* Shape */
-  --radius: 4px;
+  /* Ink (text) */
+  --ink-strong: #0a1a66; /* headings on light */
+  --ink: #27325c; /* body on light */
+  --ink-muted: #5b6690; /* secondary text (≥4.5:1 on white) */
+  --on-brand: #ffffff; /* text on cobalt / navy */
+  --on-brand-muted: rgba(255, 255, 255, 0.82); /* body on cobalt/navy (spec §1) */
+  --on-accent: #0a1a66; /* text on gold */
+
+  /* Lines + status */
+  --border: #dbe1f7;
+  --border-strong: #b9c4ee; /* --line-strong: emphasized borders (spec §1) */
+  --color-error: #e5484d;
+  --color-success: #2f9e6e;
+
+  /* Shape (spec §3: buttons 8px, cards 14px, large feature cards 16px) */
+  --radius: 10px;
+  --radius-sm: 8px; /* buttons */
+  --radius-card: 14px; /* cards */
+  --radius-lg: 16px; /* large feature cards (next-step, job card) */
+  --shadow-card: 0 1px 2px rgba(10, 26, 102, 0.06),
+    0 8px 24px rgba(10, 26, 102, 0.06);
 
   /* Font-family vars (populated by next/font in layout; fallbacks for tests) */
   --font-display: "Red Hat Display", system-ui, sans-serif;

@@ -15,8 +15,8 @@ body {
 }
 
 body {
-  background-color: var(--bg-deep);
-  color: var(--color-pale-blue);
+  background-color: var(--surface);
+  color: var(--ink);
   font-family: var(--font-text);
 }
 
@@ -31,4 +31,67 @@ h4 {
 :focus-visible {
   outline: 2px solid var(--color-cobalt);
   outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Hero illustration motion — a gentle entrance + a layered parallax float that
+ * makes the exploded résumé stack feel 3D and alive, plus a soft pulse on the
+ * gold Docker tile. Transform/opacity only (GPU-friendly). ALL of this is
+ * auto-disabled by the global prefers-reduced-motion rule in tokens.css
+ * (animation-duration→0.001ms, iteration-count→1), which lands each element on
+ * its final, visible resting state — so reduced-motion users get a clean static
+ * illustration.
+ * ------------------------------------------------------------------------- */
+@keyframes hero-il-rise {
+  from { opacity: 0; transform: translateY(26px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes hero-il-float-1 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes hero-il-float-2 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes hero-il-float-3 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes hero-il-float-4 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+@keyframes hero-il-glow { 0%, 100% { opacity: 0; } 50% { opacity: 0.5; } }
+
+/* Whole illustration: a single soft entrance. */
+.hero-il-enter { animation: hero-il-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* Each layer floats continuously; the higher the layer, the more it drifts
+   (parallax depth). Floats start after the entrance settles. */
+.hero-il-l1 { animation: hero-il-float-1 6s ease-in-out 1s infinite; }
+.hero-il-l2 { animation: hero-il-float-2 6.6s ease-in-out 1.15s infinite; }
+.hero-il-l3 { animation: hero-il-float-3 7.2s ease-in-out 1.3s infinite; }
+.hero-il-l4 { animation: hero-il-float-4 7.8s ease-in-out 1.45s infinite; }
+
+/* Soft gold halo pulsing under the Docker (gap) tile. */
+.hero-il-dockerglow { animation: hero-il-glow 2.8s ease-in-out 1.2s infinite; }
+
+/* ---- Scroll reveal (driven by components/ui/Reveal.tsx) ---- */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+/* Never hide content from reduced-motion users (JS also shows instantly). */
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ---- Career-GPS "you are here" gold node pulse (TransitMap) ---- */
+@keyframes here-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.25; }
+  50% { transform: scale(1.5); opacity: 0.08; }
+}
+.transit-here-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: here-pulse 2.4s ease-in-out infinite;
 }

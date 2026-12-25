@@ -43,7 +43,7 @@ function SessionInner() {
 export default function InterviewSessionPage() {
   return (
     <RequireAuth>
-      <Suspense fallback={<main className="px-4 py-8 text-pale-blue">Loading…</main>}>
+      <Suspense fallback={<main className="px-4 py-8 text-ink-strong">Loading…</main>}>
         <SessionInner />
       </Suspense>
     </RequireAuth>

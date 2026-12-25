@@ -63,7 +63,7 @@ export function ConversationStage({
   return (
     <section aria-label="Interviewer" className="flex flex-col gap-3">
       {thinking ? (
-        <p aria-live="off" className="font-display text-lg text-text-muted">
+        <p aria-live="off" className="font-display text-lg text-ink-muted">
           <span className="animate-pulse motion-reduce:animate-none" aria-hidden="true">
             ···
           </span>
@@ -75,7 +75,7 @@ export function ConversationStage({
         </p>
       ) : (
         // The caption is an aid for spoken audio → aria-live="off" (spec §8.2).
-        <p aria-live="off" className="font-display text-lg leading-snug text-pale-blue">
+        <p aria-live="off" className="font-display text-lg leading-snug text-ink-strong">
           {caption || "Preparing the interview room…"}
         </p>
       )}
@@ -92,12 +92,12 @@ export function ConversationStage({
 
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {level != null ? (
-          <span className="rounded bg-bg-panel px-2 py-1 text-pale-blue">
+          <span className="rounded bg-surface-subtle px-2 py-1 text-ink-strong">
             Level {level}
             {LADDER[level] ? ` · ${LADDER[level]}` : ""}
           </span>
         ) : null}
-        <span className="rounded bg-bg-panel px-2 py-1 text-text-muted">
+        <span className="rounded bg-surface-subtle px-2 py-1 text-ink-muted">
           source: {sourcePath ?? "Unknown"}
         </span>
       </div>

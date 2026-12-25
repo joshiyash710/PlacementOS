@@ -15,17 +15,33 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Load-bearing palette
         cobalt: "var(--color-cobalt)",
+        "cobalt-700": "var(--color-cobalt-700)",
         navy: "var(--color-navy)",
+        "navy-ink": "var(--color-navy-ink)",
         "pale-blue": "var(--color-pale-blue)",
+        lavender: "var(--color-lavender)",
+        "lavender-50": "var(--color-lavender-50)",
         gold: "var(--color-gold)",
         white: "var(--color-white)",
         error: "var(--color-error)",
         success: "var(--color-success)",
-        "bg-deep": "var(--bg-deep)",
-        "bg-panel": "var(--bg-panel)",
-        "text-muted": "var(--text-muted)",
-        "text-muted-2": "var(--text-muted-2)",
+        // Semantic (light-theme) surfaces + ink
+        surface: "var(--surface)",
+        "surface-subtle": "var(--surface-subtle)",
+        "surface-muted": "var(--surface-muted)",
+        "surface-brand": "var(--surface-brand)",
+        "surface-brand-deep": "var(--surface-brand-deep)",
+        "surface-accent": "var(--surface-accent)",
+        "ink-strong": "var(--ink-strong)",
+        ink: "var(--ink)",
+        "ink-muted": "var(--ink-muted)",
+        "on-brand": "var(--on-brand)",
+        "on-brand-muted": "var(--on-brand-muted)",
+        "on-accent": "var(--on-accent)",
+        line: "var(--border)",
+        "line-strong": "var(--border-strong)",
       },
       fontFamily: {
         display: ["var(--font-display)", "system-ui", "sans-serif"],
@@ -34,7 +50,13 @@ const config: Config = {
       borderRadius: {
         DEFAULT: "var(--radius)",
         none: "0",
+        sm: "var(--radius-sm)",
+        card: "var(--radius-card)",
+        lg: "var(--radius-lg)",
         full: "9999px",
+      },
+      boxShadow: {
+        card: "var(--shadow-card)",
       },
     },
   },

@@ -31,7 +31,7 @@ export function TypeAnswerPanel({ onSubmit, prominent, className }: TypeAnswerPa
 
   return (
     <div
-      className={`flex flex-col gap-2 ${prominent ? "rounded bg-bg-panel p-3" : ""} ${className ?? ""}`}
+      className={`flex flex-col gap-2 ${prominent ? "rounded bg-surface-subtle p-3" : ""} ${className ?? ""}`}
     >
       {prominent ? (
         <Banner variant="info">
@@ -54,7 +54,7 @@ export function TypeAnswerPanel({ onSubmit, prominent, className }: TypeAnswerPa
         }}
         rows={3}
         placeholder="Type your answer… (Enter to send, Shift+Enter for a new line)"
-        className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue placeholder:text-text-muted-2"
+        className="rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong placeholder:text-ink-muted"
       />
       <button
         type="button"

@@ -88,7 +88,7 @@ export function ProofCardPicker({
   if (eligible.length === 0) {
     return (
       <section aria-label="Proof Card" className="flex flex-col gap-2">
-        <h2 className="font-display text-sm text-pale-blue">Proof Card</h2>
+        <h2 className="font-display text-sm text-ink-strong">Proof Card</h2>
         <Banner variant="info">
           No answers reached the Proof-Card bar this time — here&apos;s what to
           work on.
@@ -103,7 +103,7 @@ export function ProofCardPicker({
   if (phase === "published" && result) {
     return (
       <section aria-label="Proof Card" className="flex flex-col gap-3">
-        <h2 className="font-display text-sm text-pale-blue">
+        <h2 className="font-display text-sm text-ink-strong">
           Your Proof Card is live
         </h2>
         <a
@@ -137,10 +137,10 @@ export function ProofCardPicker({
 
   return (
     <section aria-label="Proof Card" className="flex flex-col gap-3">
-      <h2 className="font-display text-sm text-pale-blue">
+      <h2 className="font-display text-sm text-ink-strong">
         Create a Proof Card
       </h2>
-      <p className="text-xs text-text-muted">
+      <p className="text-xs text-ink-muted">
         Pick one verified answer to share. You choose what goes public.
       </p>
 
@@ -149,7 +149,7 @@ export function ProofCardPicker({
         {eligible.map((candidate) => (
           <label
             key={candidate.turnId}
-            className="flex items-center gap-3 rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue"
+            className="flex items-center gap-3 rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong"
           >
             <input
               type="radio"
@@ -166,7 +166,7 @@ export function ProofCardPicker({
 
       {selected ? (
         <div className="flex flex-col gap-1">
-          <label htmlFor="card-label" className="text-sm text-pale-blue">
+          <label htmlFor="card-label" className="text-sm text-ink-strong">
             Display label
           </label>
           <input
@@ -174,12 +174,12 @@ export function ProofCardPicker({
             type="text"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            className="rounded bg-bg-panel px-3 py-2 text-sm text-pale-blue"
+            className="rounded bg-surface-subtle px-3 py-2 text-sm text-ink-strong"
           />
         </div>
       ) : null}
 
-      <label className="flex items-center gap-2 text-sm text-pale-blue">
+      <label className="flex items-center gap-2 text-sm text-ink-strong">
         <input
           type="checkbox"
           checked={consent}
