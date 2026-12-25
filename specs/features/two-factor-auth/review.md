@@ -5,7 +5,9 @@
 **Artifacts reviewed:** `spec.md` (§1–18) + `tasks.md` (11 tasks + 1 checkpoint).
 
 ## Decision
-**`APPROVED` — Specification gate PASS**, conditioned on the owner acknowledging the R1 recovery limitation (C-1) and the sequencing note. The slice is correctly scoped (optional TOTP via Supabase MFA — within the fixed stack, no ADR, no new endpoint/migration), constitutionally clean (no AI, non-leaky, data-isolation untouched), and minimal (reuses `AuthProvider`/`LoginForm`/`RequireAuth`). Implementation begins at `T-2FA-TEST-1` **after** the design branch + ES256 (#42) land on `main`.
+**`APPROVED` — Specification gate PASS.** The slice is correctly scoped (optional TOTP via Supabase MFA — within the fixed stack, no ADR, no new endpoint/migration), constitutionally clean (no AI, non-leaky, data-isolation untouched), and minimal (reuses `AuthProvider`/`LoginForm`/`RequireAuth`). Implementation begins at `T-2FA-TEST-1` **after** the design branch + ES256 (#42) land on `main`.
+
+**Owner sign-off (2026-12-26):** C-1 **acknowledged** — ship optional 2FA now; the Security screen documents the device-loss limitation; **recovery/backup codes deferred** (NG-4). Sequencing **confirmed: after the design-system retheme** (and #42). Both review conditions are therefore met — this is now an unconditional spec APPROVED.
 
 ## Constitutional audit
 - **Five Rules:** Rule 1 — non-leaky, honest errors; secret shown once, never invented. ✓ Rule 2 — n/a. Rule 3 — **no AI**; the `web/` AI-import guard must stay green over the new files. ✓ Rule 4 — n/a. Rule 5 — strengthens the account that owns consent/evidence. ✓
@@ -28,5 +30,5 @@
 3. **Owner-gated live:** verify Supabase MFA/TOTP enabled; live enrol (QR→code), sign-in step-up, and remove-factor pass; plus the security checklist (secret-once, non-leaky, AAL2-to-remove, opt-in only, no AI, axe 390px).
 
 ## Gate record
-- **Specification gate: PASS (2026-12-25)** — `APPROVED` pending the owner's C-1 acknowledgement + sequencing. Implementation may be prepared at `T-2FA-TEST-1` once dependencies are on `main`.
+- **Specification gate: PASS (2026-12-25, owner sign-off 2026-12-26)** — `APPROVED` (unconditional; C-1 acknowledged, sequencing = after the retheme). Implementation prepared at `T-2FA-TEST-1` once the design branch + #42 are on `main`.
 - Implementation / Testing / Security / Release gates: not entered.
