@@ -40,6 +40,10 @@ describe("AppShell (design-system alignment)", () => {
     const opportunities = screen.getAllByRole("link", { name: /opportunities/i });
     expect(opportunities.length).toBeGreaterThan(0);
     expect(opportunities[0]).toHaveAttribute("href", "/opportunities");
+    // Career GPS nav (PDF p6) → /career-gps, in sidebar + bottom tabs.
+    const careerGps = screen.getAllByRole("link", { name: /career gps/i });
+    expect(careerGps.length).toBeGreaterThan(0);
+    expect(careerGps[0]).toHaveAttribute("href", "/career-gps");
     expect(screen.getByRole("button", { name: /sign out/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^sign in$/i })).not.toBeInTheDocument();
   });

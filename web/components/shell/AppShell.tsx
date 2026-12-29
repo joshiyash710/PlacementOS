@@ -34,6 +34,12 @@ const NAV: NavItem[] = [
     // Briefcase (PDF p7 sidebar).
     icon: <Icon d="M4 8h16v11H4V8zM9 8V6a2 2 0 012-2h2a2 2 0 012 2v2M4 13h16" />,
   },
+  {
+    href: "/career-gps",
+    label: "Career GPS",
+    // Compass (PDF p6 sidebar "Career GPS" under Prepare).
+    icon: <Icon d="M12 2a10 10 0 100 20 10 10 0 000-20zM15.5 8.5l-1.6 5.4-5.4 1.6 1.6-5.4 5.4-1.6z" />,
+  },
   { href: "/interview", label: "Interview", icon: <Icon d="M4 5h16v10H9l-4 4V5z" /> },
   { href: "/github-check", label: "GitHub Check", icon: <Icon d="M12 2a10 10 0 00-3 19.5c.5.1.7-.2.7-.5v-2c-2.8.6-3.4-1.2-3.4-1.2-.5-1.1-1.1-1.4-1.1-1.4-.9-.6 0-.6 0-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1 2.9.8.1-.6.3-1 .6-1.3-2.2-.2-4.6-1.1-4.6-5a4 4 0 011-2.7c-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9 9 0 015 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6a4 4 0 011 2.7c0 3.9-2.4 4.8-4.6 5 .3.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0012 2z" /> },
 ];
