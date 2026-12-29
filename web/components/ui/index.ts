@@ -19,3 +19,5 @@ export {
   STATUS_LABEL,
 } from "./Status";
 export type { EvidenceStatus } from "./Status";
+export { EvidenceRow } from "./EvidenceRow";
+export type { EvidenceRowProps } from "./EvidenceRow";
